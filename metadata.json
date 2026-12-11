@@ -1,0 +1,6 @@
+{
+  "name": "CLM sure wins",
+  "description": "AI-powered 3-0 home win football predictions with head-to-head analytics, form breakdowns, and VIP access.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

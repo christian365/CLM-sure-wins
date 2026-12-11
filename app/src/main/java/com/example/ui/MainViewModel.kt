@@ -1,0 +1,208 @@
+package com.example.ui
+
+import android.app.Application
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.ai.FirebaseAiPredictionEngine
+import com.example.data.PersistedPreferences
+import com.example.data.PredictionRepository
+import com.example.data.UserPreferencesRepository
+import com.example.model.MatchPrediction
+import com.example.model.PredictionUiState
+import com.example.model.UserProfile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private const val TAG = "MainViewModel"
+const val FREE_MATCH_LIMIT = 3
+
+data class AppShellState(
+    val isPreferencesLoaded: Boolean = false,
+    val isDarkMode: Boolean = true,
+    val userProfile: UserProfile = UserProfile(),
+    val isVipActive: Boolean = false,
+    val predictionState: PredictionUiState = PredictionUiState.Idle,
+    val vipActivationError: String? = null,
+    val vipActivationSuccess: Boolean = false,
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val preferencesRepository = UserPreferencesRepository(application.applicationContext)
+    private val predictionRepository = PredictionRepository(
+        aiEngine = FirebaseAiPredictionEngine(),
+        preferencesRepository = preferencesRepository,
+    )
+
+    private val _uiState = MutableStateFlow(AppShellState())
+    val uiState: StateFlow<AppShellState> = _uiState.asStateFlow()
+
+    private var scanJob: Job? = null
+    private var hasAutoScanned = false
+
+    init {
+        viewModelScope.launch {
+            preferencesRepository.preferencesFlow.collect { prefs: PersistedPreferences ->
+                val cachedList = predictionRepository.parseCachedPredictions(prefs.cachedPredictionsJson)
+                _uiState.update { current ->
+                    val nextPredictionState = when {
+                        current.predictionState is PredictionUiState.Loading -> current.predictionState
+                        current.predictionState is PredictionUiState.Success -> current.predictionState
+                        cachedList.isNotEmpty() -> PredictionUiState.Success(
+                            predictions = cachedList,
+                            lastUpdatedEpochMillis = prefs.lastUpdatedEpochMillis,
+                        )
+                        else -> current.predictionState
+                    }
+                    current.copy(
+                        isPreferencesLoaded = true,
+                        isDarkMode = prefs.isDarkMode,
+                        userProfile = prefs.userProfile,
+                        isVipActive = prefs.isVipActive,
+                        predictionState = nextPredictionState,
+                    )
+                }
+
+                if (prefs.userProfile.isRegistered && cachedList.isEmpty() && !hasAutoScanned) {
+                    hasAutoScanned = true
+                    scanPredictions()
+                }
+            }
+        }
+    }
+
+    fun toggleDarkMode(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesRepository.setDarkMode(enabled)
+        }
+    }
+
+    fun registerUser(
+        fullName: String,
+        phoneNumber: String,
+        email: String,
+        onComplete: () -> Unit,
+    ) {
+        viewModelScope.launch {
+            preferencesRepository.registerUser(
+                fullName = fullName,
+                phoneNumber = phoneNumber,
+                email = email,
+            )
+            onComplete()
+            if (_uiState.value.predictionState is PredictionUiState.Idle && !hasAutoScanned) {
+                hasAutoScanned = true
+                scanPredictions()
+            }
+        }
+    }
+
+    fun signOut(onSignedOut: () -> Unit) {
+        viewModelScope.launch {
+            scanJob?.cancel()
+            hasAutoScanned = false
+            preferencesRepository.signOut()
+            _uiState.update {
+                it.copy(
+                    vipActivationError = null,
+                    vipActivationSuccess = false,
+                )
+            }
+            onSignedOut()
+        }
+    }
+
+    fun scanPredictions() {
+        if (scanJob?.isActive == true) return
+        val previousCached = when (val current = _uiState.value.predictionState) {
+            is PredictionUiState.Success -> current.predictions to current.lastUpdatedEpochMillis
+            is PredictionUiState.Error -> current.cachedPredictions to current.lastUpdatedEpochMillis
+            else -> emptyList<MatchPrediction>() to 0L
+        }
+
+        scanJob = viewModelScope.launch {
+            _uiState.update { it.copy(predictionState = PredictionUiState.Loading(receivedChunks = 0)) }
+            try {
+                val (matches, timestamp) = predictionRepository.generateFreshThreeZeroPredictions(
+                    onChunkProgress = { chunks ->
+                        _uiState.update { state ->
+                            if (state.predictionState is PredictionUiState.Loading) {
+                                state.copy(predictionState = PredictionUiState.Loading(chunks))
+                            } else {
+                                state
+                            }
+                        }
+                    }
+                )
+                _uiState.update {
+                    it.copy(
+                        predictionState = PredictionUiState.Success(
+                            predictions = matches,
+                            lastUpdatedEpochMillis = timestamp,
+                        )
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "AI prediction scan timed out", e)
+                _uiState.update {
+                    it.copy(
+                        predictionState = PredictionUiState.Error(
+                            message = "The AI 3-0 scan timed out. Please check your connection and try again.",
+                            cachedPredictions = previousCached.first,
+                            lastUpdatedEpochMillis = previousCached.second,
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "AI prediction scan failed", e)
+                _uiState.update {
+                    it.copy(
+                        predictionState = PredictionUiState.Error(
+                            message = e.localizedMessage ?: "Unable to complete AI 3-0 prediction scan.",
+                            cachedPredictions = previousCached.first,
+                            lastUpdatedEpochMillis = previousCached.second,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun activateVipWithCode(rawCode: String) {
+        val normalized = rawCode.trim().uppercase()
+        val isValidCode = normalized.matches(Regex("^CLM-?VIP-?[A-Z0-9]{4,}$"))
+        if (!isValidCode) {
+            _uiState.update {
+                it.copy(
+                    vipActivationError = "Invalid VIP code. Send your payment screenshot to 0992848737 via WhatsApp to receive your monthly code.",
+                    vipActivationSuccess = false,
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            preferencesRepository.setVipActive(true)
+            _uiState.update {
+                it.copy(
+                    vipActivationError = null,
+                    vipActivationSuccess = true,
+                )
+            }
+        }
+    }
+
+    fun clearVipFeedback() {
+        _uiState.update {
+            it.copy(vipActivationError = null, vipActivationSuccess = false)
+        }
+    }
+}

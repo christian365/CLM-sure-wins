@@ -1,0 +1,56 @@
+<resources>
+    <string name="app_name">CLM sure wins</string>
+    <string name="tagline_subtitle">AI 3-0 Home Win Prediction Engine</string>
+
+    <!-- Registration -->
+    <string name="reg_title">Create Your Account</string>
+    <string name="reg_subtitle">Register once to access daily AI-verified 3-0 home win tips and match analytics.</string>
+    <string name="reg_name_label">Full Name</string>
+    <string name="reg_phone_label">Phone Number (e.g. 0992848737)</string>
+    <string name="reg_email_label">Email Address</string>
+    <string name="reg_password_label">Password</string>
+    <string name="reg_cta">Create Account &amp; Enter</string>
+    <string name="reg_error_name">Please enter your full name.</string>
+    <string name="reg_error_phone">Please enter a valid phone number.</string>
+    <string name="reg_error_email">Please enter a valid email address.</string>
+    <string name="reg_error_password">Password must be at least 6 characters.</string>
+
+    <!-- Dashboard -->
+    <string name="dash_engine_badge">3-0 ENGINE</string>
+    <string name="dash_scan_cta">Run AI 3-0 Scan</string>
+    <string name="dash_scanning">Analyzing H2H &amp; Form…</string>
+    <string name="dash_free_badge">FREE TIP</string>
+    <string name="dash_vip_badge">VIP 3-0</string>
+    <string name="dash_score_strict">3 - 0</string>
+    <string name="dash_safety_label">Safety</string>
+    <string name="dash_expand_analytics">H2H &amp; Form Breakdown</string>
+    <string name="dash_hide_analytics">Hide Breakdown</string>
+    <string name="dash_vip_banner_title">Unlock All 3-0 VIP Predictions</string>
+    <string name="dash_vip_banner_subtitle">Only 3 matches shown free. Subscribe for MWK 10,000 / month.</string>
+
+    <!-- VIP Subscription -->
+    <string name="vip_screen_title">Monthly VIP Access</string>
+    <string name="vip_plan_name">Monthly VIP Subscription</string>
+    <string name="vip_price_mwk">MWK 10,000</string>
+    <string name="vip_price_period">/ month</string>
+    <string name="vip_airtel_label">Airtel Money Malawi</string>
+    <string name="vip_airtel_number">0992848737</string>
+    <string name="vip_mpamba_label">TNM Mpamba</string>
+    <string name="vip_mpamba_number">0886818338</string>
+    <string name="vip_payment_instruction">When payment is complete, send a screenshot to 0992848737 via WhatsApp for access.</string>
+    <string name="vip_whatsapp_cta">Send Screenshot via WhatsApp</string>
+    <string name="vip_copy_label">Copy</string>
+    <string name="vip_copied_airtel">Airtel Money number copied</string>
+    <string name="vip_copied_mpamba">TNM Mpamba number copied</string>
+
+    <!-- Account -->
+    <string name="account_title">Account &amp; Preferences</string>
+    <string name="account_theme_title">Dark Mode (Calm Blue Neon)</string>
+    <string name="account_theme_subtitle">Switch between Light and Dark surfaces</string>
+    <string name="account_sign_out">Sign Out</string>
+    <string name="account_sign_out_confirm_title">Sign out of CLM sure wins?</string>
+    <string name="account_sign_out_confirm_body">You will return to the registration screen and can register again anytime.</string>
+    <string name="cd_toggle_theme">Toggle light or dark mode</string>
+    <string name="cd_open_account">Open account and settings</string>
+    <string name="cd_navigate_back">Navigate back</string>
+</resources>
