@@ -75,7 +75,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val todayIso = PredictionArchiveManager.todayIso()
                 val yesterdayIso = PredictionArchiveManager.yesterdayIso()
                 val todayLockedRecord = prefs.archiveState.days.firstOrNull {
-                    it.dateIso == todayIso && it.predictions.isNotEmpty()
+                    it.dateIso == todayIso && it.isGroundedVerified && it.predictions.isNotEmpty()
                 }
 
                 _uiState.update { current ->
@@ -86,6 +86,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             lastUpdatedEpochMillis = todayLockedRecord.generatedAtEpochMillis,
                             dateIso = todayLockedRecord.dateIso,
                             isLockedForToday = true,
+                            groundingSources = todayLockedRecord.groundingSources,
                         )
                         current.predictionState is PredictionUiState.Success &&
                             current.predictionState.dateIso == todayIso -> current.predictionState
@@ -125,7 +126,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.todayDateIso != currentToday) {
             viewModelScope.launch {
                 preferencesRepository.syncMonthlyArchiveRollover(currentToday)
-                val todayRecord = predictionRepository.getLockedRecordForDate(currentToday)
+                val todayRecord = predictionRepository.getLockedRecordForDate(currentToday, requireGrounded = true)
                 _uiState.update { state ->
                     state.copy(
                         todayDateIso = currentToday,
@@ -136,6 +137,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 lastUpdatedEpochMillis = todayRecord.generatedAtEpochMillis,
                                 dateIso = todayRecord.dateIso,
                                 isLockedForToday = true,
+                                groundingSources = todayRecord.groundingSources,
                             )
                         } else {
                             PredictionUiState.Idle
@@ -171,7 +173,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is AuthResult.Success -> {
                     onSuccess()
                     val todayIso = PredictionArchiveManager.todayIso()
-                    val lockedToday = predictionRepository.getLockedRecordForDate(todayIso)
+                    val lockedToday = predictionRepository.getLockedRecordForDate(todayIso, requireGrounded = true)
                     if (lockedToday != null) {
                         _uiState.update {
                             it.copy(
@@ -181,6 +183,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     lastUpdatedEpochMillis = lockedToday.generatedAtEpochMillis,
                                     dateIso = lockedToday.dateIso,
                                     isLockedForToday = true,
+                                    groundingSources = lockedToday.groundingSources,
                                 ),
                             )
                         }
@@ -209,7 +212,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is AuthResult.Success -> {
                     onComplete()
                     val todayIso = PredictionArchiveManager.todayIso()
-                    val lockedToday = predictionRepository.getLockedRecordForDate(todayIso)
+                    val lockedToday = predictionRepository.getLockedRecordForDate(todayIso, requireGrounded = true)
                     if (lockedToday == null && lastAutoScannedDateIso != todayIso) {
                         lastAutoScannedDateIso = todayIso
                         scanPredictions()
@@ -280,8 +283,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         scanJob = viewModelScope.launch {
-            // 1. Check locked archive first — refreshing must NEVER replace today's generated tips.
-            val lockedToday = predictionRepository.getLockedRecordForDate(todayIso)
+            // 1. Check locked grounded archive first — refreshing must NEVER replace today's verified picks.
+            val lockedToday = predictionRepository.getLockedRecordForDate(todayIso, requireGrounded = true)
             if (lockedToday != null && lockedToday.isLocked) {
                 _uiState.update {
                     it.copy(
@@ -292,6 +295,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             lastUpdatedEpochMillis = lockedToday.generatedAtEpochMillis,
                             dateIso = lockedToday.dateIso,
                             isLockedForToday = true,
+                            groundingSources = lockedToday.groundingSources,
                         ),
                     )
                 }
@@ -334,6 +338,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             lastUpdatedEpochMillis = record.generatedAtEpochMillis,
                             dateIso = record.dateIso,
                             isLockedForToday = true,
+                            groundingSources = record.groundingSources,
                         )
                     )
                 }

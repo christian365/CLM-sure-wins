@@ -11,36 +11,43 @@ class PredictionRepository(
     private val aiEngine: PredictionEngine,
     private val preferencesRepository: UserPreferencesRepository,
 ) {
-    suspend fun getLockedRecordForDate(dateIso: String): DailyPredictionRecord? {
+    suspend fun getLockedRecordForDate(
+        dateIso: String,
+        requireGrounded: Boolean = false,
+    ): DailyPredictionRecord? {
         val snapshot = preferencesRepository.getArchiveSnapshot(dateIso)
-        return snapshot.days.firstOrNull { it.dateIso == dateIso && it.predictions.isNotEmpty() }
+        return snapshot.days.firstOrNull {
+            it.dateIso == dateIso &&
+                it.predictions.isNotEmpty() &&
+                (!requireGrounded || it.isGroundedVerified)
+        }
     }
 
     /**
-     * Enforces daily locking: if predictions already exist for [targetDateIso], returns the
-     * locked original predictions without running a new search. Runs the background search only
-     * when no predictions have been saved yet for [targetDateIso].
+     * Enforces daily locking: if grounded verified predictions already exist for [targetDateIso],
+     * returns the locked original predictions without running a new search. Runs the grounded
+     * background search only when no grounded verified predictions have been saved yet for [targetDateIso].
      */
     suspend fun getOrGenerateLockedPredictionsForDate(
         targetDateIso: String = PredictionArchiveManager.todayIso(),
     ): DailyPredictionRecord {
-        val existingLocked = getLockedRecordForDate(targetDateIso)
+        val existingLocked = getLockedRecordForDate(targetDateIso, requireGrounded = true)
         if (existingLocked != null && existingLocked.isLocked) {
             return existingLocked
         }
 
         val targetDateDisplay = PredictionArchiveManager.formatDisplayDate(targetDateIso)
-        val rawJson = aiEngine.fetchRawThreeZeroPredictionsJson(
+        val groundedPayload = aiEngine.fetchGroundedThreeZeroPredictionsJson(
             targetDateIso = targetDateIso,
             targetDateDisplay = targetDateDisplay,
         )
-        if (rawJson.isBlank()) {
+        if (groundedPayload.rawJson.isBlank()) {
             throw IllegalStateException("Match prediction service returned an empty payload.")
         }
 
-        val parsed = PredictionJsonParser.parse(rawJson, dateIso = targetDateIso)
+        val parsed = PredictionJsonParser.parse(groundedPayload.rawJson, dateIso = targetDateIso)
         if (parsed.isEmpty()) {
-            throw IllegalStateException("No 3-0 match predictions were returned for $targetDateDisplay.")
+            throw IllegalStateException("No verified 3-0 match predictions were found for $targetDateDisplay.")
         }
 
         val now = System.currentTimeMillis()
@@ -48,6 +55,8 @@ class PredictionRepository(
             dateIso = targetDateIso,
             generatedAtEpochMillis = now,
             isLocked = true,
+            isGroundedVerified = true,
+            groundingSources = groundedPayload.groundingSources,
             predictions = parsed,
         )
         val updatedArchive = preferencesRepository.saveLockedDailyRecord(newRecord, targetDateIso)

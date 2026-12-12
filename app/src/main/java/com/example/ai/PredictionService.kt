@@ -2,17 +2,20 @@ package com.example.ai
 
 import android.util.Log
 import com.example.model.ConfidenceBreakdown
+import com.example.model.GroundingSource
 import com.example.model.MatchPrediction
 import com.example.model.MatchResultStatus
 import com.example.model.MatchResultUpdate
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.GenerateContentResponse
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
@@ -25,8 +28,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "PredictionService"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val SEARCH_PRIMARY_TIMEOUT_MS = 25_000L
+private const val SEARCH_FALLBACK_TIMEOUT_MS = 25_000L
+private const val FORMAT_PRIMARY_TIMEOUT_MS = 18_000L
+private const val FORMAT_FALLBACK_TIMEOUT_MS = 20_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -42,11 +47,16 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "deadline exceeded",
 )
 
+data class GroundedPredictionPayload(
+    val rawJson: String,
+    val groundingSources: List<GroundingSource> = emptyList(),
+)
+
 interface PredictionEngine {
-    suspend fun fetchRawThreeZeroPredictionsJson(
+    suspend fun fetchGroundedThreeZeroPredictionsJson(
         targetDateIso: String,
         targetDateDisplay: String,
-    ): String
+    ): GroundedPredictionPayload
 
     suspend fun evaluatePastMatchesResultsJson(
         dateIso: String,
@@ -64,10 +74,10 @@ class FirebaseAiPredictionEngine : PredictionEngine {
                     items = Schema.obj(
                         properties = mapOf(
                             "id" to Schema.string(description = "Unique slug identifier for the fixture"),
-                            "homeTeam" to Schema.string(description = "Home football club name"),
-                            "awayTeam" to Schema.string(description = "Away football club name"),
+                            "homeTeam" to Schema.string(description = "Verified Home football club name"),
+                            "awayTeam" to Schema.string(description = "Verified Away football club name"),
                             "league" to Schema.string(description = "Competition or domestic league name"),
-                            "kickoffTime" to Schema.string(description = "Kickoff date and time in CAT/UTC matching the target date"),
+                            "kickoffTime" to Schema.string(description = "Verified kickoff date and time matching the target date"),
                             "predictedScore" to Schema.string(description = "Must always be strictly 3-0"),
                             "safetyPercentage" to Schema.integer(description = "Overall 3-0 prediction confidence percentage from 65 to 96"),
                             "h2hResults" to Schema.array(
@@ -81,7 +91,7 @@ class FirebaseAiPredictionEngine : PredictionEngine {
                             "awayFormPercentage" to Schema.integer(description = "Away team current form rating from 0 to 100"),
                         ),
                     ),
-                    description = "List of 9 to 10 high-confidence football matches scheduled strictly on the requested date and predicted as 3-0 home wins",
+                    description = "Verified football matches scheduled strictly on the requested date and predicted as 3-0 home wins",
                 ),
             ),
         )
@@ -108,17 +118,22 @@ class FirebaseAiPredictionEngine : PredictionEngine {
         )
     }
 
-    private val systemPrompt = content {
+    private val formatterSystemPrompt = content {
         text(
-            "You are a quantitative football prediction pipeline specializing exclusively in 3-0 Home Win scorelines. " +
-                "Every single match you output MUST strictly predict '3-0' for the home team and MUST be strictly specific to the single calendar date requested. " +
-                "Provide actual Head-to-Head match results with scores (never percentages in H2H), current form strings and 0-100 form ratings for both home and away teams, " +
-                "and overall 3-0 prediction confidence percentage. " +
-                "Surface 10 strong candidate fixtures across major global and African football leagues (e.g., Premier League, La Liga, Bundesliga, Serie A, UEFA competitions, CAF Champions League, South African PSL, TNM Super League)."
+            "You are a strict structured JSON formatter for football predictions. " +
+                "Convert ONLY the verified fixtures or verified match scores present in the provided search report. " +
+                "NEVER invent, add, or guess teams, dates, H2H results, or scores that are not explicitly in the provided search report."
         )
     }
 
-    private fun buildPredictionConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildSearchConfig(level: ThinkingLevel) = generationConfig {
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun buildPredictionJsonConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = predictionSchema
         maxOutputTokens = 8192
@@ -127,7 +142,7 @@ class FirebaseAiPredictionEngine : PredictionEngine {
         }
     }
 
-    private fun buildResultsConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildResultsJsonConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = resultsSchema
         maxOutputTokens = 4096
@@ -136,62 +151,134 @@ class FirebaseAiPredictionEngine : PredictionEngine {
         }
     }
 
-    private val primaryPredictionModel: GenerativeModel by lazy {
+    private val primarySearchModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = buildPredictionConfig(ThinkingLevel.LOW),
-            systemInstruction = systemPrompt,
+            generationConfig = buildSearchConfig(ThinkingLevel.LOW),
+            tools = listOf(Tool.googleSearch()),
         )
     }
 
-    private val fallbackPredictionModel: GenerativeModel by lazy {
+    private val fallbackSearchModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildPredictionConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = systemPrompt,
+            generationConfig = buildSearchConfig(ThinkingLevel.MINIMAL),
+            tools = listOf(Tool.googleSearch()),
         )
     }
 
-    private val primaryResultsModel: GenerativeModel by lazy {
+    private val primaryPredictionJsonModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = buildPredictionJsonConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = formatterSystemPrompt,
+        )
+    }
+
+    private val fallbackPredictionJsonModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
-            generationConfig = buildResultsConfig(ThinkingLevel.LOW),
+            generationConfig = buildPredictionJsonConfig(ThinkingLevel.LOW),
+            systemInstruction = formatterSystemPrompt,
         )
     }
 
-    private val fallbackResultsModel: GenerativeModel by lazy {
+    private val primaryResultsJsonModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildResultsConfig(ThinkingLevel.MINIMAL),
+            generationConfig = buildResultsJsonConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = formatterSystemPrompt,
         )
     }
 
-    override suspend fun fetchRawThreeZeroPredictionsJson(
+    private val fallbackResultsJsonModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildResultsJsonConfig(ThinkingLevel.LOW),
+            systemInstruction = formatterSystemPrompt,
+        )
+    }
+
+    override suspend fun fetchGroundedThreeZeroPredictionsJson(
         targetDateIso: String,
         targetDateDisplay: String,
-    ): String {
-        val prompt = """
-            Generate 10 high-conviction 3-0 home win football predictions strictly for date: $targetDateDisplay ($targetDateIso).
-            Strict rules:
-            1. DATE-SPECIFIC ONLY: Every fixture MUST be scheduled specifically on $targetDateDisplay ($targetDateIso). Do NOT include matches from yesterday or future dates.
-            2. Format each kickoffTime with the date and kickoff time (e.g. "$targetDateIso • 19:45 CAT").
-            3. Include the date "$targetDateIso" in each fixture id slug (e.g. "${targetDateIso}_teamA_teamB").
-            4. Every fixture's predictedScore MUST strictly be "3-0".
-            5. Rank fixtures from highest safetyPercentage (prediction confidence from 94% down to 72%).
-            6. In h2hResults, list 3 to 5 actual previous head-to-head match results with date/month/year and exact final scoreline (e.g. "18 Feb 2026: Home 3-0 Away"). Do NOT include any percentages in h2hResults or h2hSummary.
-            7. Provide homeFormPercentage (0-100, reflecting strong recent home form) and awayFormPercentage (0-100, reflecting away team's actual recent form), along with last 5 matches W/D/L sequence and goals in homeRecentForm and awayRecentForm.
+    ): GroundedPredictionPayload {
+        // Step 1: Grounded Google Search for REAL fixtures scheduled strictly on targetDateDisplay
+        val searchPrompt = """
+            Use Google Search to check live football (soccer) match schedules for the exact date: $targetDateDisplay ($targetDateIso).
+            Search real match schedules from BBC Sport, ESPN, Flashscore, Sofascore, LiveScore, UEFA, or CAF for fixtures kicking off specifically on $targetDateDisplay ($targetDateIso).
+
+            CRITICAL ACCURACY RULES:
+            1. ONLY include REAL football fixtures verified in live search results to be scheduled on $targetDateDisplay ($targetDateIso).
+            2. NEVER invent, guess, or fabricate matches, teams, kickoff times, H2H results, or recent form.
+            3. Double-check the exact kickoff date of every match — exclude matches from yesterday, tomorrow, or any other date.
+            4. Look across active leagues playing on $targetDateDisplay ($targetDateIso) (e.g., Premier League, Championship, La Liga, Bundesliga, Serie A, Ligue 1, Eredivisie, Primeira Liga, UEFA/CAF club or international matches, South African PSL, TNM Super League).
+            5. Select up to 10 strongest home-favorite matches (or fewer if fewer real fixtures exist on this date) suitable for a strict 3-0 home win prediction, ranked highest to lowest confidence (65% to 95%).
+            6. For each verified match on $targetDateDisplay ($targetDateIso), list:
+               - Home Team vs Away Team
+               - Competition / League
+               - Kickoff date ($targetDateIso) and kickoff time
+               - Confidence percentage (65-95)
+               - 3 to 5 actual past Head-to-Head match results with date/year and scoreline (NO percentages in H2H)
+               - Home team recent last-5 form (W/D/L and 0-100 rating)
+               - Away team recent last-5 form (W/D/L and 0-100 rating)
+            7. If no verified football fixtures can be confirmed for $targetDateDisplay ($targetDateIso), output ONLY: NO_VERIFIED_FIXTURES_FOUND
         """.trimIndent()
 
-        return runWithFallback(primaryPredictionModel, fallbackPredictionModel) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                }
-            }
-            buffer.toString()
+        val searchResponse = runWithFallback(
+            primary = primarySearchModel,
+            fallback = fallbackSearchModel,
+            primaryTimeoutMs = SEARCH_PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = SEARCH_FALLBACK_TIMEOUT_MS,
+        ) { model ->
+            model.generateContent(searchPrompt)
         }
+
+        val groundedText = searchResponse.text.orEmpty().trim()
+        if (groundedText.isBlank() || "NO_VERIFIED_FIXTURES_FOUND" in groundedText) {
+            throw IllegalStateException(
+                "No verified live football fixtures were found scheduled for $targetDateDisplay ($targetDateIso)."
+            )
+        }
+
+        val groundingMetadata = searchResponse.candidates.firstOrNull()?.groundingMetadata
+        val groundingSources = extractGroundingSources(searchResponse)
+        val hasGroundingEvidence = groundingSources.isNotEmpty() ||
+            !groundingMetadata?.webSearchQueries.isNullOrEmpty()
+        if (!hasGroundingEvidence) {
+            Log.w(TAG, "Search response lacked grounding metadata for $targetDateIso; rejecting ungrounded fixtures.")
+            throw IllegalStateException(
+                "Live schedule search could not confirm fixtures for $targetDateDisplay ($targetDateIso). Please tap Retry."
+            )
+        }
+
+        // Step 2: Convert ONLY the grounded search findings into strict JSON schema
+        val formatPrompt = """
+            Convert ONLY the verified football fixtures for $targetDateDisplay ($targetDateIso) from the live search report below into the JSON schema.
+            Rules:
+            - Include ONLY fixtures explicitly named in the search report below. Do NOT invent or pad with extra matches.
+            - Set every id using "${targetDateIso}_home_away".
+            - Every predictedScore MUST be "3-0".
+            - h2hResults must contain actual scorelines from the report without percentages.
+            - Rank from highest safetyPercentage descending.
+
+            Live Search Report:
+            $groundedText
+        """.trimIndent()
+
+        val rawJson = runWithFallback(
+            primary = primaryPredictionJsonModel,
+            fallback = fallbackPredictionJsonModel,
+            primaryTimeoutMs = FORMAT_PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = FORMAT_FALLBACK_TIMEOUT_MS,
+        ) { model ->
+            streamContentText(model, formatPrompt)
+        }
+
+        return GroundedPredictionPayload(
+            rawJson = rawJson,
+            groundingSources = groundingSources,
+        )
     }
 
     override suspend fun evaluatePastMatchesResultsJson(
@@ -202,33 +289,84 @@ class FirebaseAiPredictionEngine : PredictionEngine {
         val fixtureLines = matches.joinToString("\n") { m ->
             "- id=\"${m.id}\" | ${m.homeTeam} vs ${m.awayTeam} | League: ${m.league} | Kickoff: ${m.kickoffTime} | Predicted: ${m.predictedScore}"
         }
-        val prompt = """
-            Verify the full-time match results for the following football fixtures scheduled on $dateDisplay ($dateIso).
-            Fixtures:
+
+        // Step 1: Google Search for actual verified full-time scores
+        val searchPrompt = """
+            Use Google Search to check the ACTUAL verified full-time final scores for these football fixtures on $dateDisplay ($dateIso):
             $fixtureLines
 
-            Instructions:
-            1. Return one result object per fixture using its exact input "id".
-            2. Provide "actualScore" as "HomeGoals-AwayGoals" (e.g. "3-0", "2-0", "1-1") if the match has completed and the full-time result is known.
-            3. If a match has not finished yet or its verified final score cannot be confirmed, set actualScore to "PENDING", outcome to "PENDING", and explain briefly in resultNote.
-            4. Map outcome accurately:
-               - "EXACT_3_0" if full-time score is 3-0
-               - "HOME_WIN" if home team won by another scoreline (e.g. 2-0, 1-0, 3-1, 4-0)
-               - "MISSED" if draw or away win
-               - "POSTPONED" if postponed/cancelled
-               - "PENDING" if final result is not yet confirmed
+            Rules:
+            - Report the exact verified full-time score "HomeGoals-AwayGoals" for each fixture from live results.
+            - If a match has not finished yet, was postponed, or its official final score cannot be verified in Google Search, mark it explicitly as PENDING (or POSTPONED if confirmed postponed).
+            - NEVER guess a score. Include the exact fixture id for every item.
         """.trimIndent()
 
-        return runWithFallback(primaryResultsModel, fallbackResultsModel) { model ->
-            val buffer = StringBuilder()
-            model.generateContentStream(prompt).collect { chunk ->
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                }
-            }
-            buffer.toString()
+        val searchResponse = runWithFallback(
+            primary = primarySearchModel,
+            fallback = fallbackSearchModel,
+            primaryTimeoutMs = SEARCH_PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = SEARCH_FALLBACK_TIMEOUT_MS,
+        ) { model ->
+            model.generateContent(searchPrompt)
         }
+
+        val groundedResultsText = searchResponse.text.orEmpty().trim()
+        if (groundedResultsText.isBlank()) {
+            throw IllegalStateException("Could not verify live match results for $dateDisplay.")
+        }
+
+        // Step 2: Convert verified scores into strict JSON schema
+        val formatPrompt = """
+            Convert ONLY the verified match results below into the JSON schema, matching every exact input "id":
+            $fixtureLines
+
+            Outcome mapping:
+            - "EXACT_3_0" if full-time score is 3-0
+            - "HOME_WIN" if home team won by another scoreline
+            - "MISSED" if draw or away win
+            - "POSTPONED" if postponed/cancelled
+            - "PENDING" if final result is unconfirmed or not finished
+
+            Verified Results Report:
+            $groundedResultsText
+        """.trimIndent()
+
+        return runWithFallback(
+            primary = primaryResultsJsonModel,
+            fallback = fallbackResultsJsonModel,
+            primaryTimeoutMs = FORMAT_PRIMARY_TIMEOUT_MS,
+            fallbackTimeoutMs = FORMAT_FALLBACK_TIMEOUT_MS,
+        ) { model ->
+            streamContentText(model, formatPrompt)
+        }
+    }
+
+    private fun extractGroundingSources(response: GenerateContentResponse): List<GroundingSource> {
+        val chunks = response.candidates.firstOrNull()?.groundingMetadata?.groundingChunks ?: return emptyList()
+        return chunks.mapNotNull { chunk ->
+            val web = chunk.web ?: return@mapNotNull null
+            val title = web.title?.trim().orEmpty()
+            val uri = web.uri?.trim().orEmpty()
+            if (title.isBlank() && uri.isBlank()) {
+                null
+            } else {
+                GroundingSource(
+                    title = title.ifBlank { uri },
+                    uri = uri,
+                )
+            }
+        }.distinctBy { it.uri.ifBlank { it.title } }.take(6)
+    }
+
+    private suspend fun streamContentText(model: GenerativeModel, prompt: String): String {
+        val buffer = StringBuilder()
+        model.generateContentStream(prompt).collect { chunk ->
+            val delta = chunk.text
+            if (!delta.isNullOrEmpty()) {
+                buffer.append(delta)
+            }
+        }
+        return buffer.toString()
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -249,6 +387,8 @@ class FirebaseAiPredictionEngine : PredictionEngine {
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
+        primaryTimeoutMs: Long,
+        fallbackTimeoutMs: Long,
         block: suspend (GenerativeModel) -> T,
     ): T {
         val preflightFailure = ensureAppCheckTokenReady()
@@ -258,10 +398,10 @@ class FirebaseAiPredictionEngine : PredictionEngine {
         }
         try {
             try {
-                return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+                return withTimeout(primaryTimeoutMs) { block(primary) }
             } catch (e: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
-                Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+                Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -270,7 +410,7 @@ class FirebaseAiPredictionEngine : PredictionEngine {
                 }
                 Log.w(TAG, "Primary model hit transient error; falling back", e)
             }
-            return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+            return withTimeout(fallbackTimeoutMs) { block(fallback) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

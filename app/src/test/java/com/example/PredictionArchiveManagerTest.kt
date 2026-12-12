@@ -72,6 +72,52 @@ class PredictionArchiveManagerTest {
     }
 
     @Test
+    fun upsertLockedDay_replacesLegacyUngroundedRecord_withGroundedRecord() {
+        val legacyUngrounded = DailyPredictionRecord(
+            dateIso = "2026-12-12",
+            generatedAtEpochMillis = 1_000L,
+            isLocked = true,
+            isGroundedVerified = false,
+            predictions = listOf(sampleMatch("m1", "Fake FC", "Imaginary United")),
+        )
+        val grounded = DailyPredictionRecord(
+            dateIso = "2026-12-12",
+            generatedAtEpochMillis = 2_000L,
+            isLocked = true,
+            isGroundedVerified = true,
+            predictions = listOf(sampleMatch("m2", "Verified Home", "Verified Away")),
+        )
+        val subsequentReload = DailyPredictionRecord(
+            dateIso = "2026-12-12",
+            generatedAtEpochMillis = 3_000L,
+            isLocked = true,
+            isGroundedVerified = true,
+            predictions = listOf(sampleMatch("m3", "Other Home", "Other Away")),
+        )
+
+        val afterLegacy = PredictionArchiveManager.upsertLockedDay(
+            archive = MonthlyArchiveState(),
+            record = legacyUngrounded,
+            todayIso = "2026-12-12",
+        )
+        val afterGrounded = PredictionArchiveManager.upsertLockedDay(
+            archive = afterLegacy,
+            record = grounded,
+            todayIso = "2026-12-12",
+        )
+        val afterReload = PredictionArchiveManager.upsertLockedDay(
+            archive = afterGrounded,
+            record = subsequentReload,
+            todayIso = "2026-12-12",
+        )
+
+        assertEquals(1, afterReload.days.size)
+        assertTrue(afterReload.days.first().isGroundedVerified)
+        assertEquals("Verified Home", afterReload.days.first().predictions.first().homeTeam)
+        assertEquals(2_000L, afterReload.days.first().generatedAtEpochMillis)
+    }
+
+    @Test
     fun monthlyRollover_retainsForAtLeastOneMonth_thenRestartsAfterMonthEnds() {
         val day1 = DailyPredictionRecord(
             dateIso = "2026-12-12",

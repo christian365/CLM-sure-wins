@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.ConfidenceBreakdown
 import com.example.model.DailyPredictionRecord
+import com.example.model.GroundingSource
 import com.example.model.MatchPrediction
 import com.example.model.MatchResultStatus
 import com.example.model.MatchResultUpdate
@@ -113,7 +114,8 @@ object PredictionArchiveManager {
 
     /**
      * Locks predictions for [record.dateIso]. If a locked non-empty record already exists for that
-     * date, returns the existing archive unchanged so refreshes can never alter the day's picks.
+     * date, returns the existing archive unchanged so refreshes can never alter the day's picks,
+     * unless an ungrounded legacy record is being replaced by a newly grounded verified record.
      */
     fun upsertLockedDay(
         archive: MonthlyArchiveState,
@@ -122,7 +124,11 @@ object PredictionArchiveManager {
     ): MonthlyArchiveState {
         val rolled = applyMonthlyRollover(archive, todayIso)
         val existing = rolled.days.firstOrNull { it.dateIso == record.dateIso }
-        if (existing != null && existing.isLocked && existing.predictions.isNotEmpty()) {
+        val shouldPreserveExisting = existing != null &&
+            existing.isLocked &&
+            existing.predictions.isNotEmpty() &&
+            (existing.isGroundedVerified || !record.isGroundedVerified)
+        if (shouldPreserveExisting) {
             return rolled
         }
 
@@ -179,6 +185,17 @@ object PredictionArchiveManager {
                         put("dateIso", day.dateIso)
                         put("generatedAtEpochMillis", day.generatedAtEpochMillis)
                         put("isLocked", day.isLocked)
+                        put("isGroundedVerified", day.isGroundedVerified)
+                        val sourcesArray = JSONArray()
+                        day.groundingSources.forEach { src ->
+                            sourcesArray.put(
+                                JSONObject().apply {
+                                    put("title", src.title)
+                                    put("uri", src.uri)
+                                }
+                            )
+                        }
+                        put("groundingSources", sourcesArray)
                         put("resultsLastCheckedEpochMillis", day.resultsLastCheckedEpochMillis)
                         val matchesArray = JSONArray()
                         day.predictions.forEach { match ->
@@ -211,11 +228,24 @@ object PredictionArchiveManager {
                             add(parseMatch(predsArray.getJSONObject(j), dateIso))
                         }
                     }
+                    val sourcesArray = dayObj.optJSONArray("groundingSources") ?: JSONArray()
+                    val sources = buildList {
+                        for (j in 0 until sourcesArray.length()) {
+                            val srcObj = sourcesArray.optJSONObject(j) ?: continue
+                            val title = srcObj.optString("title").trim()
+                            val uri = srcObj.optString("uri").trim()
+                            if (title.isNotBlank() || uri.isNotBlank()) {
+                                add(GroundingSource(title = title.ifBlank { uri }, uri = uri))
+                            }
+                        }
+                    }
                     add(
                         DailyPredictionRecord(
                             dateIso = dateIso,
                             generatedAtEpochMillis = dayObj.optLong("generatedAtEpochMillis", 0L),
                             isLocked = dayObj.optBoolean("isLocked", true),
+                            isGroundedVerified = dayObj.optBoolean("isGroundedVerified", false),
+                            groundingSources = sources,
                             resultsLastCheckedEpochMillis = dayObj.optLong("resultsLastCheckedEpochMillis", 0L),
                             predictions = predictions,
                         )

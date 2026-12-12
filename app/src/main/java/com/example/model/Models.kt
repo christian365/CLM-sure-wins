@@ -48,10 +48,17 @@ data class MatchPrediction(
     }
 }
 
+data class GroundingSource(
+    val title: String,
+    val uri: String,
+)
+
 data class DailyPredictionRecord(
     val dateIso: String,
     val generatedAtEpochMillis: Long,
     val isLocked: Boolean = true,
+    val isGroundedVerified: Boolean = false,
+    val groundingSources: List<GroundingSource> = emptyList(),
     val resultsLastCheckedEpochMillis: Long = 0L,
     val predictions: List<MatchPrediction> = emptyList(),
 )
@@ -77,6 +84,7 @@ sealed interface PredictionUiState {
         val lastUpdatedEpochMillis: Long,
         val dateIso: String = "",
         val isLockedForToday: Boolean = true,
+        val groundingSources: List<GroundingSource> = emptyList(),
     ) : PredictionUiState
 
     data class Error(
