@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.FirebaseAiPredictionEngine
+import com.example.ai.ensureFirebaseInitialized
 import com.example.data.PersistedPreferences
 import com.example.data.PredictionRepository
 import com.example.data.UserPreferencesRepository
@@ -125,6 +126,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is PredictionUiState.Success -> current.predictions to current.lastUpdatedEpochMillis
             is PredictionUiState.Error -> current.cachedPredictions to current.lastUpdatedEpochMillis
             else -> emptyList<MatchPrediction>() to 0L
+        }
+
+        if (!ensureFirebaseInitialized(getApplication())) {
+            _uiState.update {
+                it.copy(
+                    predictionState = PredictionUiState.Error(
+                        message = "Firebase is not configured in this APK build (missing google-services.json). Include app/google-services.json or set GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets and rebuild.",
+                        cachedPredictions = previousCached.first,
+                        lastUpdatedEpochMillis = previousCached.second,
+                    )
+                )
+            }
+            return
         }
 
         scanJob = viewModelScope.launch {

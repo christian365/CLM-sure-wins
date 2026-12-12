@@ -402,7 +402,11 @@ private fun AiEngineHeroCard(
                         text = if (userName.isNotBlank()) "Welcome, $userName" else "AI 3-0 Home Win Radar",
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         color = Color(0xFF00E5FF).copy(alpha = 0.2f),
                         shape = RoundedCornerShape(50),
@@ -413,6 +417,8 @@ private fun AiEngineHeroCard(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontSize = 11.sp,
                             color = Color(0xFF9AF6FF),
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
