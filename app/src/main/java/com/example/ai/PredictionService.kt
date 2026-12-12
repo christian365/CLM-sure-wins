@@ -251,6 +251,11 @@ class FirebaseAiPredictionEngine : PredictionEngine {
         fallback: GenerativeModel,
         block: suspend (GenerativeModel) -> T,
     ): T {
+        val preflightFailure = ensureAppCheckTokenReady()
+        if (!preflightFailure.isNullOrBlank()) {
+            Log.e(TAG, "App Check preflight failed: $preflightFailure")
+            throw IllegalStateException("App Check verification failed: $preflightFailure")
+        }
         try {
             try {
                 return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }

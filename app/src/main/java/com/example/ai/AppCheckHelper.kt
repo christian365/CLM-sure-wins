@@ -21,18 +21,24 @@ private const val EXPLICIT_DEBUG_PREFS = "clm_appcheck_explicit_prefs"
 private const val KEY_EXPLICIT_DEBUG_TOKEN = "explicit_debug_token"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+@Volatile
+private var firstAppCheckFailureReason: String? = null
+
 enum class DebugAppCheckResolution {
     USE_INTENT_DEBUG_TOKEN,
     USE_SAVED_EXPLICIT_DEBUG_TOKEN,
+    USE_BUILD_DEBUG_TOKEN,
     USE_RECAPTCHA_FALLBACK,
 }
 
 internal fun resolveDebugAppCheckMode(
     intentDebugToken: String?,
     savedExplicitDebugToken: String?,
+    buildConfigDebugToken: String? = null,
 ): DebugAppCheckResolution = when {
     !intentDebugToken.isNullOrBlank() -> DebugAppCheckResolution.USE_INTENT_DEBUG_TOKEN
     !savedExplicitDebugToken.isNullOrBlank() -> DebugAppCheckResolution.USE_SAVED_EXPLICIT_DEBUG_TOKEN
+    !buildConfigDebugToken.isNullOrBlank() -> DebugAppCheckResolution.USE_BUILD_DEBUG_TOKEN
     else -> DebugAppCheckResolution.USE_RECAPTCHA_FALLBACK
 }
 
@@ -73,8 +79,9 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Context.MODE_PRIVATE
             )
             val savedExplicitToken = explicitPrefs.getString(KEY_EXPLICIT_DEBUG_TOKEN, null)?.trim()
+            val buildDebugToken = BuildConfig.APP_CHECK_DEBUG_TOKEN.trim().takeIf { it.isNotEmpty() }
 
-            when (resolveDebugAppCheckMode(intentDebugToken, savedExplicitToken)) {
+            when (resolveDebugAppCheckMode(intentDebugToken, savedExplicitToken, buildDebugToken)) {
                 DebugAppCheckResolution.USE_INTENT_DEBUG_TOKEN -> {
                     val token = intentDebugToken!!
                     // Synchronous commit() ensures the debug token is persisted before factory init.
@@ -97,6 +104,17 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                         .putString(DEBUG_SECRET_KEY, token)
                         .commit()
                     Log.d(TAG, "Using previously persisted explicit App Check debug secret.")
+                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                        DebugAppCheckProviderFactory.getInstance()
+                    )
+                }
+
+                DebugAppCheckResolution.USE_BUILD_DEBUG_TOKEN -> {
+                    val token = buildDebugToken!!
+                    sdkDebugPrefs.edit()
+                        .putString(DEBUG_SECRET_KEY, token)
+                        .commit()
+                    Log.d(TAG, "Using build-configured App Check debug secret.")
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                         DebugAppCheckProviderFactory.getInstance()
                     )
@@ -128,54 +146,76 @@ fun configureAppCheck(context: Context, intent: Intent?) {
     }
 }
 
+private fun readStringResourceSafely(context: Context, resourceName: String): String? {
+    val resId = context.resources.getIdentifier(resourceName, "string", context.packageName)
+    if (resId == 0) return null
+    return context.getString(resId).trim().takeIf { it.isNotEmpty() }
+}
+
 private fun installRecaptchaProvider(appContext: Context): Boolean {
-    val resId = appContext.resources.getIdentifier(
-        RECAPTCHA_SITE_KEY_RES,
-        "string",
-        appContext.packageName
-    )
-    if (resId != 0) {
-        val siteKey = appContext.getString(resId)
-        if (siteKey.isNotBlank()) {
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-            )
-            Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-            return true
-        } else {
-            Log.e(TAG, "recaptcha_site_key resource string is blank.")
-        }
+    val siteKey = readStringResourceSafely(appContext, RECAPTCHA_SITE_KEY_RES)
+    if (!siteKey.isNullOrBlank()) {
+        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+            RecaptchaAppCheckProviderFactory.getInstance(siteKey)
+        )
+        Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+        return true
     } else {
-        Log.e(TAG, "recaptcha_site_key string resource not found in package.")
+        Log.e(TAG, "recaptcha_site_key string resource missing or blank in package.")
     }
     return false
 }
 
-suspend fun diagnoseAppCheckFailure(): String? = withTimeoutOrNull(5_000L) {
-    suspendCancellableCoroutine { continuation ->
-        try {
-            FirebaseAppCheck.getInstance()
-                .getAppCheckToken(false)
-                .addOnSuccessListener { tokenResult ->
-                    if (continuation.isActive) {
-                        val tokenPresent = tokenResult.token.isNotBlank()
-                        if (tokenPresent) {
-                            continuation.resume(null)
-                        } else {
-                            continuation.resume("App Check provider returned an empty token.")
+/**
+ * Verifies an App Check token can be obtained BEFORE calling Firebase.ai so we capture the
+ * exact underlying provider error (e.g., 403 / reCAPTCHA rejection) before SDK RetryManager
+ * masks subsequent calls as "Too many attempts."
+ */
+suspend fun ensureAppCheckTokenReady(): String? {
+    val result = withTimeoutOrNull(8_000L) {
+        suspendCancellableCoroutine<String?> { continuation ->
+            try {
+                FirebaseAppCheck.getInstance()
+                    .getAppCheckToken(false)
+                    .addOnSuccessListener { tokenResult ->
+                        if (continuation.isActive) {
+                            if (tokenResult.token.isNotBlank()) {
+                                firstAppCheckFailureReason = null
+                                continuation.resume(null)
+                            } else {
+                                continuation.resume("App Check provider returned an empty token.")
+                            }
                         }
                     }
-                }
-                .addOnFailureListener { exception ->
-                    if (continuation.isActive) {
-                        val detail = exception.localizedMessage ?: exception.message ?: exception.javaClass.simpleName
-                        continuation.resume("${exception.javaClass.simpleName}: $detail")
+                    .addOnFailureListener { exception ->
+                        if (continuation.isActive) {
+                            val detail = exception.localizedMessage
+                                ?: exception.message
+                                ?: exception.javaClass.simpleName
+                            val formatted = "${exception.javaClass.simpleName}: $detail"
+                            val isRetryBackoff = "too many attempts" in detail.lowercase()
+                            if (!isRetryBackoff || firstAppCheckFailureReason == null) {
+                                firstAppCheckFailureReason = formatted
+                            }
+                            continuation.resume(
+                                if (isRetryBackoff && firstAppCheckFailureReason != null &&
+                                    "too many attempts" !in firstAppCheckFailureReason!!.lowercase()
+                                ) {
+                                    "${firstAppCheckFailureReason} (Retry cooldown active; reopen app after fixing Firebase App Check)"
+                                } else {
+                                    formatted
+                                }
+                            )
+                        }
                     }
+            } catch (e: Exception) {
+                if (continuation.isActive) {
+                    continuation.resume("${e.javaClass.simpleName}: ${e.localizedMessage ?: e.message}")
                 }
-        } catch (e: Exception) {
-            if (continuation.isActive) {
-                continuation.resume("${e.javaClass.simpleName}: ${e.localizedMessage ?: e.message}")
             }
         }
     }
+    return result
 }
+
+suspend fun diagnoseAppCheckFailure(): String? = ensureAppCheckTokenReady()

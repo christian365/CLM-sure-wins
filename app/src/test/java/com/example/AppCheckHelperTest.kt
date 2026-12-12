@@ -32,15 +32,19 @@ class AppCheckHelperTest {
         )
         assertEquals(
             DebugAppCheckResolution.USE_SAVED_EXPLICIT_DEBUG_TOKEN,
-            resolveDebugAppCheckMode(null, "saved-explicit"),
+            resolveDebugAppCheckMode(null, "saved-explicit", "build-token"),
+        )
+        assertEquals(
+            DebugAppCheckResolution.USE_BUILD_DEBUG_TOKEN,
+            resolveDebugAppCheckMode(null, null, "build-token"),
         )
         assertEquals(
             DebugAppCheckResolution.USE_RECAPTCHA_FALLBACK,
-            resolveDebugAppCheckMode(null, null),
+            resolveDebugAppCheckMode(null, null, null),
         )
         assertEquals(
             DebugAppCheckResolution.USE_RECAPTCHA_FALLBACK,
-            resolveDebugAppCheckMode("   ", ""),
+            resolveDebugAppCheckMode("   ", "", "  "),
         )
     }
 
