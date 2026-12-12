@@ -70,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.VipCodeManager
 import com.example.model.UserProfile
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.neonColors
@@ -84,6 +85,7 @@ private const val WHATSAPP_E164 = "265992848737"
 fun VipSubscriptionScreen(
     userProfile: UserProfile,
     isVipActive: Boolean,
+    vipExpiresAtEpochMillis: Long,
     activationError: String?,
     activationSuccess: Boolean,
     onActivateCode: (String) -> Unit,
@@ -98,6 +100,9 @@ fun VipSubscriptionScreen(
 
     val copiedAirtelMsg = stringResource(R.string.vip_copied_airtel)
     val copiedMpambaMsg = stringResource(R.string.vip_copied_mpamba)
+    val expiryLabel = remember(vipExpiresAtEpochMillis) {
+        VipCodeManager.formatExpiryDate(vipExpiresAtEpochMillis)
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -185,7 +190,11 @@ fun VipSubscriptionScreen(
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
-                                    text = if (isVipActive) "VIP ACTIVE" else "SINGLE MONTHLY PLAN",
+                                    text = if (isVipActive) {
+                                        "VIP ACTIVE UNTIL ${expiryLabel.uppercase()}"
+                                    } else {
+                                        "SINGLE MONTHLY PLAN"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -223,7 +232,7 @@ fun VipSubscriptionScreen(
                         ) {
                             VipBenefitRow("Unlock every AI-detected 3-0 home win fixture beyond the 3 free tips")
                             VipBenefitRow("Full Head-to-Head, recent form & safety percentage derivation analytics")
-                            VipBenefitRow("Unlimited real-time AI prediction scans all month")
+                            VipBenefitRow("30-day access bound directly to your registered phone number")
                         }
                     }
                 }
@@ -288,7 +297,7 @@ fun VipSubscriptionScreen(
                                 val namePart = userProfile.fullName.ifBlank { "Member" }
                                 val phonePart = userProfile.phoneNumber.ifBlank { "Not provided" }
                                 val prefilledText =
-                                    "Hello CLM sure wins, I have completed my MWK 10,000 Monthly VIP payment. Name: $namePart, Phone: $phonePart. Here is my payment screenshot for VIP access."
+                                    "Hello CLM sure wins, I have completed my MWK 10,000 Monthly VIP payment. Name: $namePart, Phone: $phonePart. Here is my payment screenshot for my 30-day VIP code."
                                 val whatsappUri = Uri.parse(
                                     "https://wa.me/$WHATSAPP_E164?text=${Uri.encode(prefilledText)}"
                                 )
@@ -340,19 +349,23 @@ fun VipSubscriptionScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = "Activate Monthly VIP Access",
+                                text = "Activate 30-Day VIP Access",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Once your screenshot is verified on WhatsApp (0992848737), enter your monthly VIP code below.",
+                                text = if (vipExpiresAtEpochMillis > 0L) {
+                                    "Your previous VIP expired on $expiryLabel. Enter a new code bound to ${userProfile.phoneNumber} to renew."
+                                } else {
+                                    "Enter the 30-day VIP code sent on WhatsApp (bound to your phone: ${userProfile.phoneNumber})."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             OutlinedTextField(
                                 value = accessCode,
                                 onValueChange = { accessCode = it },
-                                label = { Text("Monthly VIP Access Code") },
+                                label = { Text("VIP Code (CLM-YYMMDD-XXXXXX)") },
                                 leadingIcon = {
                                     Icon(Icons.Filled.Key, contentDescription = null)
                                 },
@@ -394,7 +407,7 @@ fun VipSubscriptionScreen(
                                 tint = neon.highConfidence,
                             )
                             Text(
-                                text = "Monthly VIP unlocked! Return to the dashboard to view all 3-0 predictions.",
+                                text = "Monthly VIP unlocked until $expiryLabel! Return to the dashboard to view all 3-0 predictions.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )

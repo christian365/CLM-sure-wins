@@ -28,12 +28,13 @@ data class StoredAccount(
     val email: String,
     val passwordSalt: String,
     val passwordHash: String,
-    val isVipActive: Boolean = false,
+    val vipExpiresAtEpochMillis: Long = 0L,
 )
 
 data class PersistedPreferences(
     val isDarkMode: Boolean = true,
     val userProfile: UserProfile = UserProfile(),
+    val vipExpiresAtEpochMillis: Long = 0L,
     val isVipActive: Boolean = false,
     val hasStoredAccounts: Boolean = false,
     val cachedPredictionsJson: String? = null,
@@ -54,7 +55,7 @@ class UserPreferencesRepository(private val context: Context) {
         val FULL_NAME = stringPreferencesKey("full_name")
         val PHONE_NUMBER = stringPreferencesKey("phone_number")
         val EMAIL = stringPreferencesKey("email")
-        val IS_VIP_ACTIVE = booleanPreferencesKey("is_vip_active")
+        val VIP_EXPIRES_AT = longPreferencesKey("vip_expires_at_epoch_millis")
         val ACCOUNTS_JSON = stringPreferencesKey("stored_accounts_json")
         val CACHED_PREDICTIONS_JSON = stringPreferencesKey("cached_predictions_json")
         val LAST_UPDATED_MILLIS = longPreferencesKey("last_updated_millis")
@@ -68,6 +69,9 @@ class UserPreferencesRepository(private val context: Context) {
             it.email.equals(activeEmail, ignoreCase = true)
         }
 
+        val vipExpiresAt = matchedAccount?.vipExpiresAtEpochMillis ?: (prefs[Keys.VIP_EXPIRES_AT] ?: 0L)
+        val now = System.currentTimeMillis()
+
         PersistedPreferences(
             isDarkMode = prefs[Keys.DARK_MODE] ?: true,
             userProfile = UserProfile(
@@ -76,7 +80,8 @@ class UserPreferencesRepository(private val context: Context) {
                 email = activeEmail,
                 isRegistered = isLoggedIn,
             ),
-            isVipActive = matchedAccount?.isVipActive ?: (prefs[Keys.IS_VIP_ACTIVE] ?: false),
+            vipExpiresAtEpochMillis = vipExpiresAt,
+            isVipActive = vipExpiresAt > now,
             hasStoredAccounts = accounts.isNotEmpty(),
             cachedPredictionsJson = prefs[Keys.CACHED_PREDICTIONS_JSON],
             lastUpdatedEpochMillis = prefs[Keys.LAST_UPDATED_MILLIS] ?: 0L,
@@ -104,7 +109,7 @@ class UserPreferencesRepository(private val context: Context) {
 
         val duplicate = accounts.any {
             it.email.equals(cleanEmail, ignoreCase = true) ||
-                normalizePhone(it.phoneNumber) == normalizePhone(cleanPhone)
+                VipCodeManager.normalizePhone(it.phoneNumber) == VipCodeManager.normalizePhone(cleanPhone)
         }
         if (duplicate) {
             return AuthResult.Error("An account with this email or phone number already exists. Please log in.")
@@ -119,7 +124,7 @@ class UserPreferencesRepository(private val context: Context) {
                 email = cleanEmail,
                 passwordSalt = salt,
                 passwordHash = hash,
-                isVipActive = false,
+                vipExpiresAtEpochMillis = 0L,
             )
         )
 
@@ -130,7 +135,7 @@ class UserPreferencesRepository(private val context: Context) {
             mutablePrefs[Keys.EMAIL] = cleanEmail
             mutablePrefs[Keys.IS_LOGGED_IN] = true
             mutablePrefs[Keys.IS_REGISTERED] = true
-            mutablePrefs[Keys.IS_VIP_ACTIVE] = false
+            mutablePrefs[Keys.VIP_EXPIRES_AT] = 0L
         }
         return AuthResult.Success
     }
@@ -140,14 +145,14 @@ class UserPreferencesRepository(private val context: Context) {
         password: String,
     ): AuthResult {
         val cleanIdentifier = identifier.trim()
-        val normalizedPhone = normalizePhone(cleanIdentifier)
+        val normalizedPhone = VipCodeManager.normalizePhone(cleanIdentifier)
 
         val prefs = context.dataStore.data.first()
         val accounts = parseAccounts(prefs[Keys.ACCOUNTS_JSON])
 
         val account = accounts.firstOrNull { acc ->
             acc.email.equals(cleanIdentifier, ignoreCase = true) ||
-                (normalizedPhone.isNotEmpty() && normalizePhone(acc.phoneNumber) == normalizedPhone)
+                (normalizedPhone.isNotEmpty() && VipCodeManager.normalizePhone(acc.phoneNumber) == normalizedPhone)
         } ?: return AuthResult.Error("No account found for that email or phone number. Please register first.")
 
         val computedHash = hashPassword(password, account.passwordSalt)
@@ -161,7 +166,7 @@ class UserPreferencesRepository(private val context: Context) {
             mutablePrefs[Keys.EMAIL] = account.email
             mutablePrefs[Keys.IS_LOGGED_IN] = true
             mutablePrefs[Keys.IS_REGISTERED] = true
-            mutablePrefs[Keys.IS_VIP_ACTIVE] = account.isVipActive
+            mutablePrefs[Keys.VIP_EXPIRES_AT] = account.vipExpiresAtEpochMillis
         }
         return AuthResult.Success
     }
@@ -171,14 +176,14 @@ class UserPreferencesRepository(private val context: Context) {
         newPassword: String,
     ): AuthResult {
         val cleanIdentifier = identifier.trim()
-        val normalizedPhone = normalizePhone(cleanIdentifier)
+        val normalizedPhone = VipCodeManager.normalizePhone(cleanIdentifier)
 
         val prefs = context.dataStore.data.first()
         val accounts = parseAccounts(prefs[Keys.ACCOUNTS_JSON]).toMutableList()
 
         val index = accounts.indexOfFirst { acc ->
             acc.email.equals(cleanIdentifier, ignoreCase = true) ||
-                (normalizedPhone.isNotEmpty() && normalizePhone(acc.phoneNumber) == normalizedPhone)
+                (normalizedPhone.isNotEmpty() && VipCodeManager.normalizePhone(acc.phoneNumber) == normalizedPhone)
         }
         if (index < 0) {
             return AuthResult.Error("No registered account matches that email or phone number.")
@@ -199,20 +204,19 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun signOut() {
         context.dataStore.edit { prefs ->
-            // Keep stored accounts intact so returning users can log back in anytime.
             prefs[Keys.IS_LOGGED_IN] = false
             prefs[Keys.IS_REGISTERED] = false
         }
     }
 
-    suspend fun setVipActive(active: Boolean) {
+    suspend fun activateVipUntil(expiresAtEpochMillis: Long) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.IS_VIP_ACTIVE] = active
+            prefs[Keys.VIP_EXPIRES_AT] = expiresAtEpochMillis
             val activeEmail = prefs[Keys.EMAIL].orEmpty()
             val accounts = parseAccounts(prefs[Keys.ACCOUNTS_JSON]).toMutableList()
             val idx = accounts.indexOfFirst { it.email.equals(activeEmail, ignoreCase = true) }
             if (idx >= 0) {
-                accounts[idx] = accounts[idx].copy(isVipActive = active)
+                accounts[idx] = accounts[idx].copy(vipExpiresAtEpochMillis = expiresAtEpochMillis)
                 prefs[Keys.ACCOUNTS_JSON] = serializeAccounts(accounts)
             }
         }
@@ -224,9 +228,6 @@ class UserPreferencesRepository(private val context: Context) {
             prefs[Keys.LAST_UPDATED_MILLIS] = timestampMillis
         }
     }
-
-    private fun normalizePhone(phone: String): String =
-        phone.filter { it.isDigit() }
 
     private fun generateSalt(): String {
         val bytes = ByteArray(16)
@@ -254,7 +255,7 @@ class UserPreferencesRepository(private val context: Context) {
                             email = obj.optString("email"),
                             passwordSalt = obj.optString("passwordSalt"),
                             passwordHash = obj.optString("passwordHash"),
-                            isVipActive = obj.optBoolean("isVipActive", false),
+                            vipExpiresAtEpochMillis = obj.optLong("vipExpiresAtEpochMillis", 0L),
                         )
                     )
                 }
@@ -272,7 +273,7 @@ class UserPreferencesRepository(private val context: Context) {
                     put("email", acc.email)
                     put("passwordSalt", acc.passwordSalt)
                     put("passwordHash", acc.passwordHash)
-                    put("isVipActive", acc.isVipActive)
+                    put("vipExpiresAtEpochMillis", acc.vipExpiresAtEpochMillis)
                 }
             )
         }

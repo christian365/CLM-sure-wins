@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.VipCodeManager
 import com.example.model.UserProfile
 import com.example.ui.theme.neonColors
 
@@ -67,6 +68,7 @@ fun AccountScreen(
     userProfile: UserProfile,
     isDarkMode: Boolean,
     isVipActive: Boolean,
+    vipExpiresAtEpochMillis: Long,
     onToggleDarkMode: (Boolean) -> Unit,
     onOpenVip: () -> Unit,
     onSignOut: () -> Unit,
@@ -188,7 +190,11 @@ fun AccountScreen(
                                         modifier = Modifier.size(14.dp),
                                     )
                                     Text(
-                                        text = if (isVipActive) "MONTHLY VIP" else "FREE TIER (3 TIPS)",
+                                        text = if (isVipActive) {
+                                            "VIP • UNTIL ${VipCodeManager.formatExpiryDate(vipExpiresAtEpochMillis).uppercase()}"
+                                        } else {
+                                            "FREE TIER (3 TIPS)"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isVipActive) neon.highConfidence else MaterialTheme.colorScheme.primary,
                                     )

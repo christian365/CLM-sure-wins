@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CLM sure wins — 30-Day VIP Code Generator</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #060e1c;
+      color: #eaf3ff;
+      display: flex;
+      justify-content: center;
+      padding: 24px 16px;
+      margin: 0;
+    }
+    .card {
+      background: #0a1529;
+      border: 1px solid #1e4373;
+      border-radius: 18px;
+      max-width: 460px;
+      width: 100%;
+      padding: 24px;
+      box-sizing: border-box;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      color: #00e5ff;
+    }
+    p {
+      margin: 0 0 18px;
+      font-size: 13px;
+      color: #9bb4d4;
+      line-height: 1.45;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      margin: 12px 0 6px;
+      color: #cfe8ff;
+    }
+    input {
+      width: 100%;
+      padding: 12px;
+      border-radius: 10px;
+      border: 1px solid #1d3b66;
+      background: #10213d;
+      color: #ffffff;
+      font-size: 15px;
+      box-sizing: border-box;
+    }
+    button {
+      width: 100%;
+      margin-top: 16px;
+      padding: 13px;
+      border: none;
+      border-radius: 10px;
+      background: #00e5ff;
+      color: #002029;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .output {
+      margin-top: 18px;
+      padding: 14px;
+      border-radius: 12px;
+      background: #003b4d;
+      border: 1px solid #00e5ff;
+      display: none;
+    }
+    .code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      color: #00e5ff;
+      margin: 6px 0;
+    }
+    .meta {
+      font-size: 12px;
+      color: #b3f4ff;
+    }
+    .copy-btn {
+      background: #16a34a;
+      color: #ffffff;
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>CLM sure wins — Admin VIP Code Generator</h1>
+    <p>Generate a phone-bound, 30-day expiring VIP code after verifying a customer's MWK 10,000 payment screenshot on WhatsApp.</p>
+
+    <label for="phone">Customer Registered Phone Number</label>
+    <input id="phone" type="tel" placeholder="e.g. 0992848737 or +265992848737" />
+
+    <label for="days">Validity (Days)</label>
+    <input id="days" type="number" value="30" min="1" max="31" />
+
+    <label for="secret">VIP_CODE_SECRET (must match your app build)</label>
+    <input id="secret" type="password" placeholder="Enter VIP_CODE_SECRET from .env / .env.example" />
+
+    <button onclick="generate()">Generate VIP Code</button>
+
+    <div class="output" id="output">
+      <div class="meta" id="meta"></div>
+      <div class="code" id="codeText"></div>
+      <button class="copy-btn" onclick="copyCode()">Copy Code &amp; Message</button>
+    </div>
+  </div>
+
+  <script>
+    const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    const secretInput = document.getElementById("secret");
+    const savedSecret = localStorage.getItem("clm_vip_secret");
+    if (savedSecret) secretInput.value = savedSecret;
+
+    function normalizePhone(phone) {
+      const digits = phone.replace(/\D/g, "");
+      return digits.length >= 9 ? digits.slice(-9) : digits;
+    }
+
+    function computeExpiryYyMmDd(days) {
+      const target = new Date(Date.now() + days * 86400000);
+      const yy = String(target.getUTCFullYear() % 100).padStart(2, "0");
+      const mm = String(target.getUTCMonth() + 1).padStart(2, "0");
+      const dd = String(target.getUTCDate()).padStart(2, "0");
+      return { yymmdd: yy + mm + dd, dateStr: target.toISOString().slice(0, 10) };
+    }
+
+    async function generate() {
+      const rawPhone = document.getElementById("phone").value.trim();
+      const days = parseInt(document.getElementById("days").value, 10) || 30;
+      const secret = secretInput.value.trim();
+
+      const normPhone = normalizePhone(rawPhone);
+      if (normPhone.length < 7) {
+        alert("Please enter a valid customer phone number.");
+        return;
+      }
+      if (!secret) {
+        alert("Please enter your VIP_CODE_SECRET.");
+        return;
+      }
+      localStorage.setItem("clm_vip_secret", secret);
+
+      const { yymmdd, dateStr } = computeExpiryYyMmDd(days);
+      const payload = `${secret}|${normPhone}|${yymmdd}`;
+      const encoded = new TextEncoder().encode(payload);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", encoded);
+      const bytes = new Uint8Array(hashBuffer);
+
+      let sig = "";
+      for (let i = 0; i < 6; i++) {
+        sig += ALPHABET[bytes[i] % ALPHABET.length];
+      }
+
+      const code = `CLM-${yymmdd}-${sig}`;
+      document.getElementById("codeText").textContent = code;
+      document.getElementById("meta").textContent =
+        `Bound to *${normPhone} • Expires ${dateStr} (${days} days)`;
+      document.getElementById("output").style.display = "block";
+    }
+
+    function copyCode() {
+      const code = document.getElementById("codeText").textContent;
+      const meta = document.getElementById("meta").textContent;
+      const msg = `Your CLM sure wins Monthly VIP code is: ${code}\n(${meta}). Enter it in the VIP screen to unlock all 3-0 tips.`;
+      navigator.clipboard.writeText(msg).then(() => alert("Copied WhatsApp reply!"));
+    }
+  </script>
+</body>
+</html>

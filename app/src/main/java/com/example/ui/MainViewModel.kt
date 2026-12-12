@@ -10,6 +10,8 @@ import com.example.data.AuthResult
 import com.example.data.PersistedPreferences
 import com.example.data.PredictionRepository
 import com.example.data.UserPreferencesRepository
+import com.example.data.VipCodeManager
+import com.example.data.VipCodeValidationResult
 import com.example.model.MatchPrediction
 import com.example.model.PredictionUiState
 import com.example.model.UserProfile
@@ -29,6 +31,7 @@ data class AppShellState(
     val isPreferencesLoaded: Boolean = false,
     val isDarkMode: Boolean = true,
     val userProfile: UserProfile = UserProfile(),
+    val vipExpiresAtEpochMillis: Long = 0L,
     val isVipActive: Boolean = false,
     val hasStoredAccounts: Boolean = false,
     val authError: String? = null,
@@ -70,6 +73,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isPreferencesLoaded = true,
                         isDarkMode = prefs.isDarkMode,
                         userProfile = prefs.userProfile,
+                        vipExpiresAtEpochMillis = prefs.vipExpiresAtEpochMillis,
                         isVipActive = prefs.isVipActive,
                         hasStoredAccounts = prefs.hasStoredAccounts,
                         predictionState = nextPredictionState,
@@ -253,24 +257,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun activateVipWithCode(rawCode: String) {
-        val normalized = rawCode.trim().uppercase()
-        val isValidCode = normalized.matches(Regex("^CLM-?VIP-?[A-Z0-9]{4,}$"))
-        if (!isValidCode) {
-            _uiState.update {
-                it.copy(
-                    vipActivationError = "Invalid VIP code. Send your payment screenshot to 0992848737 via WhatsApp to receive your monthly code.",
-                    vipActivationSuccess = false,
-                )
+        val registeredPhone = _uiState.value.userProfile.phoneNumber
+        when (val result = VipCodeManager.verifyCode(rawCode, registeredPhone)) {
+            is VipCodeValidationResult.Invalid -> {
+                _uiState.update {
+                    it.copy(
+                        vipActivationError = result.reason,
+                        vipActivationSuccess = false,
+                    )
+                }
             }
-            return
-        }
-        viewModelScope.launch {
-            preferencesRepository.setVipActive(true)
-            _uiState.update {
-                it.copy(
-                    vipActivationError = null,
-                    vipActivationSuccess = true,
-                )
+            is VipCodeValidationResult.Valid -> {
+                viewModelScope.launch {
+                    preferencesRepository.activateVipUntil(result.expiresAtEpochMillis)
+                    _uiState.update {
+                        it.copy(
+                            vipActivationError = null,
+                            vipActivationSuccess = true,
+                        )
+                    }
+                }
             }
         }
     }

@@ -140,6 +140,7 @@ private fun ClmNavGraph(viewModel: MainViewModel) {
             VipSubscriptionScreen(
                 userProfile = state.userProfile,
                 isVipActive = state.isVipActive,
+                vipExpiresAtEpochMillis = state.vipExpiresAtEpochMillis,
                 activationError = state.vipActivationError,
                 activationSuccess = state.vipActivationSuccess,
                 onActivateCode = viewModel::activateVipWithCode,
@@ -152,6 +153,7 @@ private fun ClmNavGraph(viewModel: MainViewModel) {
                 userProfile = state.userProfile,
                 isDarkMode = state.isDarkMode,
                 isVipActive = state.isVipActive,
+                vipExpiresAtEpochMillis = state.vipExpiresAtEpochMillis,
                 onToggleDarkMode = viewModel::toggleDarkMode,
                 onOpenVip = {
                     viewModel.clearVipFeedback()
