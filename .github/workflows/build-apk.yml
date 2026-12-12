@@ -41,6 +41,14 @@ jobs:
             fi
           fi
 
+      - name: Configure VIP signing secret (optional)
+        env:
+          VIP_CODE_SECRET: ${{ secrets.VIP_CODE_SECRET }}
+        run: |
+          if [ -n "$VIP_CODE_SECRET" ]; then
+            printf 'VIP_CODE_SECRET=%s\n' "$VIP_CODE_SECRET" > .env
+          fi
+
       - name: Prepare debug keystore
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
