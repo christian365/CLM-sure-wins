@@ -23,11 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -41,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,8 +69,11 @@ import com.example.ui.theme.neonColors
 @Composable
 fun RegistrationScreen(
     isDarkMode: Boolean,
+    authError: String?,
     onToggleDarkMode: (Boolean) -> Unit,
-    onRegisterSuccess: (fullName: String, phoneNumber: String, email: String) -> Unit,
+    onRegisterSuccess: (fullName: String, phoneNumber: String, email: String, password: String) -> Unit,
+    onNavigateBackToLogin: () -> Unit,
+    onClearError: () -> Unit,
 ) {
     var fullName by rememberSaveable { mutableStateOf("") }
     var phoneNumber by rememberSaveable { mutableStateOf("") }
@@ -107,7 +111,7 @@ fun RegistrationScreen(
                     .padding(horizontal = 20.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                // Top Row with Brand & Light/Dark Toggle
+                // Top Row with Back to Login & Light/Dark Toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -115,14 +119,21 @@ fun RegistrationScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.SportsSoccer,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
-                        )
+                        IconButton(
+                            onClick = {
+                                onClearError()
+                                onNavigateBackToLogin()
+                            },
+                            modifier = Modifier.testTag("reg_back_to_login_icon"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_navigate_back),
+                                tint = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
                         Text(
                             text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.titleLarge,
@@ -139,7 +150,7 @@ fun RegistrationScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(170.dp)
+                        .height(155.dp)
                         .clip(MaterialTheme.shapes.extraLarge),
                 ) {
                     Image(
@@ -171,7 +182,7 @@ fun RegistrationScreen(
                                 border = BorderStroke(1.dp, Color(0xFF00E5FF).copy(alpha = 0.7f)),
                             ) {
                                 Text(
-                                    text = "STRICT 3-0 HOME WIN ENGINE",
+                                    text = "NEW ACCOUNT SETUP",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFF8BF3FF),
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -204,13 +215,30 @@ fun RegistrationScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        if (!authError.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = authError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
+                        }
+
                         OutlinedTextField(
                             value = fullName,
                             onValueChange = {
                                 fullName = it
                                 nameError = null
+                                onClearError()
                             },
                             label = { Text(stringResource(R.string.reg_name_label)) },
                             leadingIcon = {
@@ -234,6 +262,7 @@ fun RegistrationScreen(
                             onValueChange = {
                                 phoneNumber = it
                                 phoneError = null
+                                onClearError()
                             },
                             label = { Text(stringResource(R.string.reg_phone_label)) },
                             leadingIcon = {
@@ -257,6 +286,7 @@ fun RegistrationScreen(
                             onValueChange = {
                                 email = it
                                 emailError = null
+                                onClearError()
                             },
                             label = { Text(stringResource(R.string.reg_email_label)) },
                             leadingIcon = {
@@ -280,6 +310,7 @@ fun RegistrationScreen(
                             onValueChange = {
                                 password = it
                                 passwordError = null
+                                onClearError()
                             },
                             label = { Text(stringResource(R.string.reg_password_label)) },
                             leadingIcon = {
@@ -336,7 +367,7 @@ fun RegistrationScreen(
                                 }
 
                                 if (valid) {
-                                    onRegisterSuccess(trimmedName, trimmedPhone, trimmedEmail)
+                                    onRegisterSuccess(trimmedName, trimmedPhone, trimmedEmail, password)
                                 }
                             },
                             modifier = Modifier
@@ -352,6 +383,22 @@ fun RegistrationScreen(
                             Text(
                                 text = stringResource(R.string.reg_cta),
                                 style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
+
+                        TextButton(
+                            onClick = {
+                                onClearError()
+                                onNavigateBackToLogin()
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .testTag("go_to_login_button"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.reg_existing_user),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }

@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.FirebaseAiPredictionEngine
 import com.example.ai.ensureFirebaseInitialized
+import com.example.data.AuthResult
 import com.example.data.PersistedPreferences
 import com.example.data.PredictionRepository
 import com.example.data.UserPreferencesRepository
@@ -29,6 +30,9 @@ data class AppShellState(
     val isDarkMode: Boolean = true,
     val userProfile: UserProfile = UserProfile(),
     val isVipActive: Boolean = false,
+    val hasStoredAccounts: Boolean = false,
+    val authError: String? = null,
+    val authInfoMessage: String? = null,
     val predictionState: PredictionUiState = PredictionUiState.Idle,
     val vipActivationError: String? = null,
     val vipActivationSuccess: Boolean = false,
@@ -67,6 +71,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isDarkMode = prefs.isDarkMode,
                         userProfile = prefs.userProfile,
                         isVipActive = prefs.isVipActive,
+                        hasStoredAccounts = prefs.hasStoredAccounts,
                         predictionState = nextPredictionState,
                     )
                 }
@@ -85,22 +90,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearAuthFeedback() {
+        _uiState.update { it.copy(authError = null, authInfoMessage = null) }
+    }
+
+    fun loginUser(
+        identifier: String,
+        password: String,
+        onSuccess: () -> Unit,
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authError = null, authInfoMessage = null) }
+            when (val result = preferencesRepository.loginUser(identifier, password)) {
+                is AuthResult.Success -> {
+                    onSuccess()
+                    if (_uiState.value.predictionState is PredictionUiState.Idle && !hasAutoScanned) {
+                        hasAutoScanned = true
+                        scanPredictions()
+                    }
+                }
+                is AuthResult.Error -> {
+                    _uiState.update { it.copy(authError = result.message) }
+                }
+            }
+        }
+    }
+
     fun registerUser(
         fullName: String,
         phoneNumber: String,
         email: String,
+        password: String,
         onComplete: () -> Unit,
     ) {
         viewModelScope.launch {
-            preferencesRepository.registerUser(
-                fullName = fullName,
-                phoneNumber = phoneNumber,
-                email = email,
-            )
-            onComplete()
-            if (_uiState.value.predictionState is PredictionUiState.Idle && !hasAutoScanned) {
-                hasAutoScanned = true
-                scanPredictions()
+            _uiState.update { it.copy(authError = null, authInfoMessage = null) }
+            when (val result = preferencesRepository.registerUser(fullName, phoneNumber, email, password)) {
+                is AuthResult.Success -> {
+                    onComplete()
+                    if (_uiState.value.predictionState is PredictionUiState.Idle && !hasAutoScanned) {
+                        hasAutoScanned = true
+                        scanPredictions()
+                    }
+                }
+                is AuthResult.Error -> {
+                    _uiState.update { it.copy(authError = result.message) }
+                }
+            }
+        }
+    }
+
+    fun resetPassword(
+        identifier: String,
+        newPassword: String,
+        onResetSuccess: () -> Unit,
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(authError = null, authInfoMessage = null) }
+            when (val result = preferencesRepository.resetPassword(identifier, newPassword)) {
+                is AuthResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            authError = null,
+                            authInfoMessage = "Password updated. You can now log in with your new password.",
+                        )
+                    }
+                    onResetSuccess()
+                }
+                is AuthResult.Error -> {
+                    _uiState.update { it.copy(authError = result.message) }
+                }
             }
         }
     }
@@ -112,6 +171,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferencesRepository.signOut()
             _uiState.update {
                 it.copy(
+                    authError = null,
+                    authInfoMessage = null,
                     vipActivationError = null,
                     vipActivationSuccess = false,
                 )
@@ -132,7 +193,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     predictionState = PredictionUiState.Error(
-                        message = "Firebase is not configured in this APK build (missing google-services.json). Include app/google-services.json or set GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets and rebuild.",
+                        message = "Firebase is not configured in this APK build (missing google-services.json). Include app/google-services.json or set GOOGLE_SERVICES_JSON in GitHub Secrets and rebuild.",
                         cachedPredictions = previousCached.first,
                         lastUpdatedEpochMillis = previousCached.second,
                     )

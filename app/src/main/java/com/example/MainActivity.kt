@@ -22,10 +22,12 @@ import com.example.ai.configureAppCheck
 import com.example.ui.MainViewModel
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.RegistrationScreen
 import com.example.ui.screens.VipSubscriptionScreen
 import com.example.ui.theme.ClmSureWinsTheme
 
+const val ROUTE_LOGIN = "login"
 const val ROUTE_REGISTRATION = "registration"
 const val ROUTE_DASHBOARD = "dashboard"
 const val ROUTE_VIP = "vip_subscription"
@@ -69,24 +71,53 @@ class MainActivity : ComponentActivity() {
 private fun ClmNavGraph(viewModel: MainViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
-    val startDestination = if (state.userProfile.isRegistered) ROUTE_DASHBOARD else ROUTE_REGISTRATION
+    val startDestination = if (state.userProfile.isRegistered) ROUTE_DASHBOARD else ROUTE_LOGIN
 
     NavHost(
         navController = navController,
         startDestination = startDestination,
     ) {
-        composable(ROUTE_REGISTRATION) {
-            RegistrationScreen(
+        composable(ROUTE_LOGIN) {
+            LoginScreen(
                 isDarkMode = state.isDarkMode,
+                authError = state.authError,
+                authInfoMessage = state.authInfoMessage,
                 onToggleDarkMode = viewModel::toggleDarkMode,
-                onRegisterSuccess = { fullName, phone, email ->
-                    viewModel.registerUser(fullName, phone, email) {
+                onLoginSubmit = { identifier, password ->
+                    viewModel.loginUser(identifier, password) {
                         navController.navigate(ROUTE_DASHBOARD) {
-                            popUpTo(ROUTE_REGISTRATION) { inclusive = true }
+                            popUpTo(ROUTE_LOGIN) { inclusive = true }
                             launchSingleTop = true
                         }
                     }
                 },
+                onResetPassword = viewModel::resetPassword,
+                onNavigateToRegister = {
+                    navController.navigate(ROUTE_REGISTRATION) {
+                        launchSingleTop = true
+                    }
+                },
+                onClearFeedback = viewModel::clearAuthFeedback,
+            )
+        }
+
+        composable(ROUTE_REGISTRATION) {
+            RegistrationScreen(
+                isDarkMode = state.isDarkMode,
+                authError = state.authError,
+                onToggleDarkMode = viewModel::toggleDarkMode,
+                onRegisterSuccess = { fullName, phone, email, password ->
+                    viewModel.registerUser(fullName, phone, email, password) {
+                        navController.navigate(ROUTE_DASHBOARD) {
+                            popUpTo(0) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                },
+                onNavigateBackToLogin = {
+                    navController.popBackStack()
+                },
+                onClearError = viewModel::clearAuthFeedback,
             )
         }
 
@@ -128,7 +159,7 @@ private fun ClmNavGraph(viewModel: MainViewModel) {
                 },
                 onSignOut = {
                     viewModel.signOut {
-                        navController.navigate(ROUTE_REGISTRATION) {
+                        navController.navigate(ROUTE_LOGIN) {
                             popUpTo(0) { inclusive = true }
                             launchSingleTop = true
                         }
