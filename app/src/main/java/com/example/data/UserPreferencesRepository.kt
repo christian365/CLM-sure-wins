@@ -9,6 +9,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.ai.PredictionJsonParser
+import com.example.model.DailyPredictionRecord
+import com.example.model.MatchResultUpdate
+import com.example.model.MonthlyArchiveState
 import com.example.model.UserProfile
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -37,8 +41,7 @@ data class PersistedPreferences(
     val vipExpiresAtEpochMillis: Long = 0L,
     val isVipActive: Boolean = false,
     val hasStoredAccounts: Boolean = false,
-    val cachedPredictionsJson: String? = null,
-    val lastUpdatedEpochMillis: Long = 0L,
+    val archiveState: MonthlyArchiveState = MonthlyArchiveState(),
 )
 
 sealed interface AuthResult {
@@ -59,6 +62,7 @@ class UserPreferencesRepository(private val context: Context) {
         val ACCOUNTS_JSON = stringPreferencesKey("stored_accounts_json")
         val CACHED_PREDICTIONS_JSON = stringPreferencesKey("cached_predictions_json")
         val LAST_UPDATED_MILLIS = longPreferencesKey("last_updated_millis")
+        val DAILY_ARCHIVE_JSON = stringPreferencesKey("daily_archive_json")
     }
 
     val preferencesFlow: Flow<PersistedPreferences> = context.dataStore.data.map { prefs ->
@@ -71,6 +75,19 @@ class UserPreferencesRepository(private val context: Context) {
 
         val vipExpiresAt = matchedAccount?.vipExpiresAtEpochMillis ?: (prefs[Keys.VIP_EXPIRES_AT] ?: 0L)
         val now = System.currentTimeMillis()
+        val todayIso = PredictionArchiveManager.todayIso(now)
+
+        val rawArchive = PredictionArchiveManager.parseArchive(prefs[Keys.DAILY_ARCHIVE_JSON])
+        val migratedArchive = if (rawArchive.days.isEmpty()) {
+            migrateLegacyCacheIfPresent(
+                legacyJson = prefs[Keys.CACHED_PREDICTIONS_JSON],
+                legacyUpdatedMillis = prefs[Keys.LAST_UPDATED_MILLIS] ?: 0L,
+                todayIso = todayIso,
+            )
+        } else {
+            rawArchive
+        }
+        val rolledArchive = PredictionArchiveManager.applyMonthlyRollover(migratedArchive, todayIso)
 
         PersistedPreferences(
             isDarkMode = prefs[Keys.DARK_MODE] ?: true,
@@ -83,9 +100,87 @@ class UserPreferencesRepository(private val context: Context) {
             vipExpiresAtEpochMillis = vipExpiresAt,
             isVipActive = vipExpiresAt > now,
             hasStoredAccounts = accounts.isNotEmpty(),
-            cachedPredictionsJson = prefs[Keys.CACHED_PREDICTIONS_JSON],
-            lastUpdatedEpochMillis = prefs[Keys.LAST_UPDATED_MILLIS] ?: 0L,
+            archiveState = rolledArchive,
         )
+    }
+
+    suspend fun getArchiveSnapshot(todayIso: String = PredictionArchiveManager.todayIso()): MonthlyArchiveState {
+        val prefs = context.dataStore.data.first()
+        val raw = PredictionArchiveManager.parseArchive(prefs[Keys.DAILY_ARCHIVE_JSON])
+        val migrated = if (raw.days.isEmpty()) {
+            migrateLegacyCacheIfPresent(
+                legacyJson = prefs[Keys.CACHED_PREDICTIONS_JSON],
+                legacyUpdatedMillis = prefs[Keys.LAST_UPDATED_MILLIS] ?: 0L,
+                todayIso = todayIso,
+            )
+        } else {
+            raw
+        }
+        return PredictionArchiveManager.applyMonthlyRollover(migrated, todayIso)
+    }
+
+    suspend fun saveLockedDailyRecord(
+        record: DailyPredictionRecord,
+        todayIso: String = PredictionArchiveManager.todayIso(),
+    ): MonthlyArchiveState {
+        var resultingState = MonthlyArchiveState()
+        context.dataStore.edit { prefs ->
+            val currentRaw = PredictionArchiveManager.parseArchive(prefs[Keys.DAILY_ARCHIVE_JSON])
+            val migrated = if (currentRaw.days.isEmpty()) {
+                migrateLegacyCacheIfPresent(
+                    legacyJson = prefs[Keys.CACHED_PREDICTIONS_JSON],
+                    legacyUpdatedMillis = prefs[Keys.LAST_UPDATED_MILLIS] ?: 0L,
+                    todayIso = todayIso,
+                )
+            } else {
+                currentRaw
+            }
+            val updated = PredictionArchiveManager.upsertLockedDay(migrated, record, todayIso)
+            prefs[Keys.DAILY_ARCHIVE_JSON] = PredictionArchiveManager.serializeArchive(updated)
+            resultingState = updated
+        }
+        return resultingState
+    }
+
+    suspend fun saveEvaluatedResultsForDate(
+        dateIso: String,
+        updates: List<MatchResultUpdate>,
+        checkedAtMillis: Long = System.currentTimeMillis(),
+    ): MonthlyArchiveState {
+        var resultingState = MonthlyArchiveState()
+        context.dataStore.edit { prefs ->
+            val todayIso = PredictionArchiveManager.todayIso(checkedAtMillis)
+            val current = PredictionArchiveManager.applyMonthlyRollover(
+                PredictionArchiveManager.parseArchive(prefs[Keys.DAILY_ARCHIVE_JSON]),
+                todayIso,
+            )
+            val updated = PredictionArchiveManager.applyResultsToDay(
+                archive = current,
+                dateIso = dateIso,
+                updates = updates,
+                checkedAtMillis = checkedAtMillis,
+            )
+            prefs[Keys.DAILY_ARCHIVE_JSON] = PredictionArchiveManager.serializeArchive(updated)
+            resultingState = updated
+        }
+        return resultingState
+    }
+
+    suspend fun syncMonthlyArchiveRollover(todayIso: String = PredictionArchiveManager.todayIso()) {
+        context.dataStore.edit { prefs ->
+            val raw = PredictionArchiveManager.parseArchive(prefs[Keys.DAILY_ARCHIVE_JSON])
+            val migrated = if (raw.days.isEmpty()) {
+                migrateLegacyCacheIfPresent(
+                    legacyJson = prefs[Keys.CACHED_PREDICTIONS_JSON],
+                    legacyUpdatedMillis = prefs[Keys.LAST_UPDATED_MILLIS] ?: 0L,
+                    todayIso = todayIso,
+                )
+            } else {
+                raw
+            }
+            val rolled = PredictionArchiveManager.applyMonthlyRollover(migrated, todayIso)
+            prefs[Keys.DAILY_ARCHIVE_JSON] = PredictionArchiveManager.serializeArchive(rolled)
+        }
     }
 
     suspend fun setDarkMode(enabled: Boolean) {
@@ -222,11 +317,24 @@ class UserPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun savePredictionsCache(rawJson: String, timestampMillis: Long) {
-        context.dataStore.edit { prefs ->
-            prefs[Keys.CACHED_PREDICTIONS_JSON] = rawJson
-            prefs[Keys.LAST_UPDATED_MILLIS] = timestampMillis
+    private fun migrateLegacyCacheIfPresent(
+        legacyJson: String?,
+        legacyUpdatedMillis: Long,
+        todayIso: String,
+    ): MonthlyArchiveState {
+        if (legacyJson.isNullOrBlank() || legacyUpdatedMillis <= 0L) {
+            return MonthlyArchiveState()
         }
+        val legacyDateIso = PredictionArchiveManager.todayIso(legacyUpdatedMillis)
+        val parsed = runCatching { PredictionJsonParser.parse(legacyJson, legacyDateIso) }.getOrDefault(emptyList())
+        if (parsed.isEmpty()) return MonthlyArchiveState()
+        val record = DailyPredictionRecord(
+            dateIso = legacyDateIso,
+            generatedAtEpochMillis = legacyUpdatedMillis,
+            isLocked = true,
+            predictions = parsed,
+        )
+        return PredictionArchiveManager.upsertLockedDay(MonthlyArchiveState(), record, todayIso)
     }
 
     private fun generateSalt(): String {

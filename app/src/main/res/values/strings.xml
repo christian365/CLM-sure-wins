@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">CLM sure wins</string>
-    <string name="tagline_subtitle">AI 3-0 Home Win Prediction Engine</string>
+    <string name="tagline_subtitle">3-0 Home Win Prediction Engine</string>
 
     <!-- Login -->
     <string name="login_title">Member Login</string>
@@ -16,7 +16,7 @@
 
     <!-- Registration -->
     <string name="reg_title">New User Registration</string>
-    <string name="reg_subtitle">Create your account once so you can sign in anytime to view AI 3-0 predictions.</string>
+    <string name="reg_subtitle">Create your account once so you can sign in anytime to view 3-0 predictions.</string>
     <string name="reg_name_label">Full Name</string>
     <string name="reg_phone_label">Phone Number (e.g. 0992848737)</string>
     <string name="reg_email_label">Email Address</string>
@@ -28,18 +28,32 @@
     <string name="reg_error_email">Please enter a valid email address.</string>
     <string name="reg_error_password">Password must be at least 6 characters.</string>
 
-    <!-- Dashboard -->
+    <!-- Dashboard & Tabs -->
+    <string name="tab_today">Today</string>
+    <string name="tab_previous_day">Prev Day</string>
+    <string name="tab_history">History</string>
     <string name="dash_engine_badge">3-0 ENGINE</string>
-    <string name="dash_scan_cta">Run AI 3-0 Scan</string>
-    <string name="dash_scanning">Analyzing H2H &amp; Form…</string>
+    <string name="dash_scan_cta">Load Today\'s Matches</string>
+    <string name="dash_locked_cta">Locked for Today</string>
+    <string name="dash_scanning">Loading matches…</string>
     <string name="dash_free_badge">FREE TIP</string>
     <string name="dash_vip_badge">VIP 3-0</string>
     <string name="dash_score_strict">3 - 0</string>
-    <string name="dash_safety_label">Safety</string>
-    <string name="dash_expand_analytics">H2H &amp; Form Breakdown</string>
-    <string name="dash_hide_analytics">Hide Breakdown</string>
+    <string name="dash_safety_label">Prediction Confidence</string>
+    <string name="dash_expand_analytics">View H2H &amp; Team Form</string>
+    <string name="dash_hide_analytics">Hide H2H &amp; Form</string>
     <string name="dash_vip_banner_title">Unlock All 3-0 VIP Predictions</string>
     <string name="dash_vip_banner_subtitle">Only 3 matches shown free. Subscribe for MWK 10,000 / month.</string>
+
+    <!-- Previous Day & History Archive -->
+    <string name="prev_day_title">Previous Day Results</string>
+    <string name="prev_day_check_results">Check Results</string>
+    <string name="prev_day_checking_results">Checking Results…</string>
+    <string name="prev_day_empty_title">No Predictions Recorded Yesterday</string>
+    <string name="prev_day_empty_body">No 3-0 predictions were generated on %1$s. Once today\'s picks are generated, they will appear here tomorrow along with their match results.</string>
+    <string name="history_archive_title">1-Month History Archive</string>
+    <string name="history_archive_empty_title">Archive Ready for This Month</string>
+    <string name="history_archive_empty_body">All daily 3-0 predictions and results are stored here for one full month before restarting automatically for the next monthly cycle.</string>
 
     <!-- VIP Subscription -->
     <string name="vip_screen_title">Monthly VIP Access</string>

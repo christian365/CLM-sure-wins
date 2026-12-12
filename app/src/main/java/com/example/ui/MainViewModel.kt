@@ -8,11 +8,15 @@ import com.example.ai.FirebaseAiPredictionEngine
 import com.example.ai.ensureFirebaseInitialized
 import com.example.data.AuthResult
 import com.example.data.PersistedPreferences
+import com.example.data.PredictionArchiveManager
 import com.example.data.PredictionRepository
 import com.example.data.UserPreferencesRepository
 import com.example.data.VipCodeManager
 import com.example.data.VipCodeValidationResult
+import com.example.model.DailyPredictionRecord
 import com.example.model.MatchPrediction
+import com.example.model.MatchResultStatus
+import com.example.model.MonthlyArchiveState
 import com.example.model.PredictionUiState
 import com.example.model.UserProfile
 import kotlinx.coroutines.CancellationException
@@ -36,10 +40,18 @@ data class AppShellState(
     val hasStoredAccounts: Boolean = false,
     val authError: String? = null,
     val authInfoMessage: String? = null,
+    val todayDateIso: String = PredictionArchiveManager.todayIso(),
+    val yesterdayDateIso: String = PredictionArchiveManager.yesterdayIso(),
+    val archiveState: MonthlyArchiveState = MonthlyArchiveState(),
     val predictionState: PredictionUiState = PredictionUiState.Idle,
+    val checkingResultsForDateIso: String? = null,
+    val resultsStatusMessage: String? = null,
     val vipActivationError: String? = null,
     val vipActivationSuccess: Boolean = false,
-)
+) {
+    val yesterdayRecord: DailyPredictionRecord?
+        get() = archiveState.days.firstOrNull { it.dateIso == yesterdayDateIso }
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -53,22 +65,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<AppShellState> = _uiState.asStateFlow()
 
     private var scanJob: Job? = null
-    private var hasAutoScanned = false
+    private var resultsJob: Job? = null
+    private var lastAutoScannedDateIso: String? = null
+    private val autoCheckedResultDates = mutableSetOf<String>()
 
     init {
         viewModelScope.launch {
             preferencesRepository.preferencesFlow.collect { prefs: PersistedPreferences ->
-                val cachedList = predictionRepository.parseCachedPredictions(prefs.cachedPredictionsJson)
+                val todayIso = PredictionArchiveManager.todayIso()
+                val yesterdayIso = PredictionArchiveManager.yesterdayIso()
+                val todayLockedRecord = prefs.archiveState.days.firstOrNull {
+                    it.dateIso == todayIso && it.predictions.isNotEmpty()
+                }
+
                 _uiState.update { current ->
                     val nextPredictionState = when {
                         current.predictionState is PredictionUiState.Loading -> current.predictionState
-                        current.predictionState is PredictionUiState.Success -> current.predictionState
-                        cachedList.isNotEmpty() -> PredictionUiState.Success(
-                            predictions = cachedList,
-                            lastUpdatedEpochMillis = prefs.lastUpdatedEpochMillis,
+                        todayLockedRecord != null -> PredictionUiState.Success(
+                            predictions = todayLockedRecord.predictions,
+                            lastUpdatedEpochMillis = todayLockedRecord.generatedAtEpochMillis,
+                            dateIso = todayLockedRecord.dateIso,
+                            isLockedForToday = true,
                         )
-                        else -> current.predictionState
+                        current.predictionState is PredictionUiState.Success &&
+                            current.predictionState.dateIso == todayIso -> current.predictionState
+                        current.predictionState is PredictionUiState.Error &&
+                            current.predictionState.dateIso == todayIso -> current.predictionState
+                        else -> PredictionUiState.Idle
                     }
+
                     current.copy(
                         isPreferencesLoaded = true,
                         isDarkMode = prefs.isDarkMode,
@@ -76,12 +101,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         vipExpiresAtEpochMillis = prefs.vipExpiresAtEpochMillis,
                         isVipActive = prefs.isVipActive,
                         hasStoredAccounts = prefs.hasStoredAccounts,
+                        todayDateIso = todayIso,
+                        yesterdayDateIso = yesterdayIso,
+                        archiveState = prefs.archiveState,
                         predictionState = nextPredictionState,
                     )
                 }
 
-                if (prefs.userProfile.isRegistered && cachedList.isEmpty() && !hasAutoScanned) {
-                    hasAutoScanned = true
+                if (prefs.userProfile.isRegistered &&
+                    todayLockedRecord == null &&
+                    lastAutoScannedDateIso != todayIso
+                ) {
+                    lastAutoScannedDateIso = todayIso
+                    scanPredictions()
+                }
+            }
+        }
+    }
+
+    fun refreshDateRollover() {
+        val currentToday = PredictionArchiveManager.todayIso()
+        val currentYesterday = PredictionArchiveManager.yesterdayIso()
+        if (_uiState.value.todayDateIso != currentToday) {
+            viewModelScope.launch {
+                preferencesRepository.syncMonthlyArchiveRollover(currentToday)
+                val todayRecord = predictionRepository.getLockedRecordForDate(currentToday)
+                _uiState.update { state ->
+                    state.copy(
+                        todayDateIso = currentToday,
+                        yesterdayDateIso = currentYesterday,
+                        predictionState = if (todayRecord != null) {
+                            PredictionUiState.Success(
+                                predictions = todayRecord.predictions,
+                                lastUpdatedEpochMillis = todayRecord.generatedAtEpochMillis,
+                                dateIso = todayRecord.dateIso,
+                                isLockedForToday = true,
+                            )
+                        } else {
+                            PredictionUiState.Idle
+                        },
+                    )
+                }
+                if (_uiState.value.userProfile.isRegistered && todayRecord == null) {
+                    lastAutoScannedDateIso = currentToday
                     scanPredictions()
                 }
             }
@@ -108,8 +170,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (val result = preferencesRepository.loginUser(identifier, password)) {
                 is AuthResult.Success -> {
                     onSuccess()
-                    if (_uiState.value.predictionState is PredictionUiState.Idle && !hasAutoScanned) {
-                        hasAutoScanned = true
+                    val todayIso = PredictionArchiveManager.todayIso()
+                    val lockedToday = predictionRepository.getLockedRecordForDate(todayIso)
+                    if (lockedToday != null) {
+                        _uiState.update {
+                            it.copy(
+                                todayDateIso = todayIso,
+                                predictionState = PredictionUiState.Success(
+                                    predictions = lockedToday.predictions,
+                                    lastUpdatedEpochMillis = lockedToday.generatedAtEpochMillis,
+                                    dateIso = lockedToday.dateIso,
+                                    isLockedForToday = true,
+                                ),
+                            )
+                        }
+                    } else if (lastAutoScannedDateIso != todayIso) {
+                        lastAutoScannedDateIso = todayIso
                         scanPredictions()
                     }
                 }
@@ -132,8 +208,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (val result = preferencesRepository.registerUser(fullName, phoneNumber, email, password)) {
                 is AuthResult.Success -> {
                     onComplete()
-                    if (_uiState.value.predictionState is PredictionUiState.Idle && !hasAutoScanned) {
-                        hasAutoScanned = true
+                    val todayIso = PredictionArchiveManager.todayIso()
+                    val lockedToday = predictionRepository.getLockedRecordForDate(todayIso)
+                    if (lockedToday == null && lastAutoScannedDateIso != todayIso) {
+                        lastAutoScannedDateIso = todayIso
                         scanPredictions()
                     }
                 }
@@ -171,7 +249,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun signOut(onSignedOut: () -> Unit) {
         viewModelScope.launch {
             scanJob?.cancel()
-            hasAutoScanned = false
+            resultsJob?.cancel()
+            lastAutoScannedDateIso = null
             preferencesRepository.signOut()
             _uiState.update {
                 it.copy(
@@ -185,75 +264,187 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Generates today's date-specific 3-0 predictions ONCE per calendar date and locks them.
+     * Any subsequent reload or refresh on the same date returns the exact locked predictions.
+     */
     fun scanPredictions() {
         if (scanJob?.isActive == true) return
+        val todayIso = PredictionArchiveManager.todayIso()
+        val yesterdayIso = PredictionArchiveManager.yesterdayIso()
+
         val previousCached = when (val current = _uiState.value.predictionState) {
-            is PredictionUiState.Success -> current.predictions to current.lastUpdatedEpochMillis
-            is PredictionUiState.Error -> current.cachedPredictions to current.lastUpdatedEpochMillis
+            is PredictionUiState.Success -> if (current.dateIso == todayIso) current.predictions to current.lastUpdatedEpochMillis else emptyList<MatchPrediction>() to 0L
+            is PredictionUiState.Error -> if (current.dateIso == todayIso) current.cachedPredictions to current.lastUpdatedEpochMillis else emptyList<MatchPrediction>() to 0L
             else -> emptyList<MatchPrediction>() to 0L
         }
 
-        if (!ensureFirebaseInitialized(getApplication())) {
+        scanJob = viewModelScope.launch {
+            // 1. Check locked archive first — refreshing must NEVER replace today's generated tips.
+            val lockedToday = predictionRepository.getLockedRecordForDate(todayIso)
+            if (lockedToday != null && lockedToday.isLocked) {
+                _uiState.update {
+                    it.copy(
+                        todayDateIso = todayIso,
+                        yesterdayDateIso = yesterdayIso,
+                        predictionState = PredictionUiState.Success(
+                            predictions = lockedToday.predictions,
+                            lastUpdatedEpochMillis = lockedToday.generatedAtEpochMillis,
+                            dateIso = lockedToday.dateIso,
+                            isLockedForToday = true,
+                        ),
+                    )
+                }
+                return@launch
+            }
+
+            if (!ensureFirebaseInitialized(getApplication())) {
+                _uiState.update {
+                    it.copy(
+                        todayDateIso = todayIso,
+                        yesterdayDateIso = yesterdayIso,
+                        predictionState = PredictionUiState.Error(
+                            message = "Firebase is not configured in this APK build (missing google-services.json). Include app/google-services.json or set GOOGLE_SERVICES_JSON in GitHub Secrets and rebuild.",
+                            cachedPredictions = previousCached.first,
+                            lastUpdatedEpochMillis = previousCached.second,
+                            dateIso = todayIso,
+                        ),
+                    )
+                }
+                return@launch
+            }
+
             _uiState.update {
                 it.copy(
-                    predictionState = PredictionUiState.Error(
-                        message = "Firebase is not configured in this APK build (missing google-services.json). Include app/google-services.json or set GOOGLE_SERVICES_JSON in GitHub Secrets and rebuild.",
-                        cachedPredictions = previousCached.first,
-                        lastUpdatedEpochMillis = previousCached.second,
-                    )
+                    todayDateIso = todayIso,
+                    yesterdayDateIso = yesterdayIso,
+                    predictionState = PredictionUiState.Loading,
                 )
             }
-            return
-        }
-
-        scanJob = viewModelScope.launch {
-            _uiState.update { it.copy(predictionState = PredictionUiState.Loading(receivedChunks = 0)) }
             try {
-                val (matches, timestamp) = predictionRepository.generateFreshThreeZeroPredictions(
-                    onChunkProgress = { chunks ->
-                        _uiState.update { state ->
-                            if (state.predictionState is PredictionUiState.Loading) {
-                                state.copy(predictionState = PredictionUiState.Loading(chunks))
-                            } else {
-                                state
-                            }
-                        }
-                    }
-                )
+                val record = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    predictionRepository.getOrGenerateLockedPredictionsForDate(
+                        targetDateIso = todayIso,
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         predictionState = PredictionUiState.Success(
-                            predictions = matches,
-                            lastUpdatedEpochMillis = timestamp,
+                            predictions = record.predictions,
+                            lastUpdatedEpochMillis = record.generatedAtEpochMillis,
+                            dateIso = record.dateIso,
+                            isLockedForToday = true,
                         )
                     )
                 }
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "AI prediction scan timed out", e)
+                Log.e(TAG, "Match prediction search timed out", e)
                 _uiState.update {
                     it.copy(
                         predictionState = PredictionUiState.Error(
-                            message = "The AI 3-0 scan timed out. Please check your connection and try again.",
+                            message = "Loading matches timed out. Please check your connection and try again.",
                             cachedPredictions = previousCached.first,
                             lastUpdatedEpochMillis = previousCached.second,
+                            dateIso = todayIso,
                         )
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "AI prediction scan failed", e)
+                Log.e(TAG, "Match prediction search failed", e)
                 _uiState.update {
                     it.copy(
                         predictionState = PredictionUiState.Error(
-                            message = e.localizedMessage ?: "Unable to complete AI 3-0 prediction scan.",
+                            message = e.localizedMessage ?: "Unable to load today's matches.",
                             cachedPredictions = previousCached.first,
                             lastUpdatedEpochMillis = previousCached.second,
+                            dateIso = todayIso,
                         )
                     )
                 }
             }
         }
+    }
+
+    fun autoCheckResultsIfNeeded(dateIso: String) {
+        if (dateIso >= _uiState.value.todayDateIso) return
+        if (dateIso in autoCheckedResultDates) return
+        val dayRecord = _uiState.value.archiveState.days.firstOrNull { it.dateIso == dateIso } ?: return
+        val hasPending = dayRecord.predictions.any { it.resultStatus == MatchResultStatus.PENDING }
+        if (!hasPending) return
+        autoCheckedResultDates.add(dateIso)
+        checkResultsForDate(dateIso)
+    }
+
+    fun checkResultsForDate(dateIso: String) {
+        if (resultsJob?.isActive == true) return
+        val dayRecord = _uiState.value.archiveState.days.firstOrNull { it.dateIso == dateIso } ?: return
+        if (dayRecord.predictions.isEmpty()) return
+
+        if (!ensureFirebaseInitialized(getApplication())) {
+            _uiState.update {
+                it.copy(resultsStatusMessage = "Firebase is not configured in this APK build to check match results.")
+            }
+            return
+        }
+
+        resultsJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    checkingResultsForDateIso = dateIso,
+                    resultsStatusMessage = null,
+                )
+            }
+            try {
+                predictionRepository.evaluateResultsForDate(
+                    dateIso = dateIso,
+                    matches = dayRecord.predictions,
+                )
+                _uiState.update {
+                    it.copy(
+                        checkingResultsForDateIso = null,
+                        resultsStatusMessage = "Results updated for ${PredictionArchiveManager.formatShortDate(dateIso)}.",
+                    )
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Result verification timed out for $dateIso", e)
+                _uiState.update {
+                    it.copy(
+                        checkingResultsForDateIso = null,
+                        resultsStatusMessage = "Result check timed out. Tap Check Results to retry.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Result verification failed for $dateIso", e)
+                _uiState.update {
+                    it.copy(
+                        checkingResultsForDateIso = null,
+                        resultsStatusMessage = e.localizedMessage ?: "Unable to verify results right now.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun checkNextPendingPastDay() {
+        val todayIso = _uiState.value.todayDateIso
+        val nextPendingDay = _uiState.value.archiveState.days.firstOrNull { day ->
+            day.dateIso < todayIso && day.predictions.any { it.resultStatus == MatchResultStatus.PENDING }
+        }
+        if (nextPendingDay != null) {
+            checkResultsForDate(nextPendingDay.dateIso)
+        } else {
+            _uiState.update {
+                it.copy(resultsStatusMessage = "All past archived predictions are already up to date.")
+            }
+        }
+    }
+
+    fun clearResultsStatusMessage() {
+        _uiState.update { it.copy(resultsStatusMessage = null) }
     }
 
     fun activateVipWithCode(rawCode: String) {

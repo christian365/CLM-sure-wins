@@ -126,6 +126,11 @@ private fun ClmNavGraph(viewModel: MainViewModel) {
                 state = state,
                 onToggleDarkMode = viewModel::toggleDarkMode,
                 onScanPredictions = viewModel::scanPredictions,
+                onRefreshDateRollover = viewModel::refreshDateRollover,
+                onCheckResultsForDate = viewModel::checkResultsForDate,
+                onAutoCheckResults = viewModel::autoCheckResultsIfNeeded,
+                onCheckPendingResults = viewModel::checkNextPendingPastDay,
+                onDismissResultsMessage = viewModel::clearResultsStatusMessage,
                 onOpenVip = {
                     viewModel.clearVipFeedback()
                     navController.navigate(ROUTE_VIP)

@@ -231,8 +231,8 @@ fun VipSubscriptionScreen(
                             modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            VipBenefitRow("Unlock every AI-detected 3-0 home win fixture beyond the 3 free tips")
-                            VipBenefitRow("Full Head-to-Head, recent form & safety percentage derivation analytics")
+                            VipBenefitRow("Unlock every 3-0 home win fixture beyond the 3 free tips")
+                            VipBenefitRow("Full Head-to-Head match results, team form bars & prediction confidence")
                             VipBenefitRow("30-day access bound directly to your registered phone number")
                         }
                     }

@@ -28,9 +28,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.HourglassBottom
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
@@ -66,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.MatchPrediction
+import com.example.model.MatchResultStatus
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.neonColors
 
@@ -428,7 +432,7 @@ fun MatchPredictionCard(
                 }
             }
 
-            // Safety & Win Likelihood Meter
+            // Prediction Confidence Meter
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -446,7 +450,7 @@ fun MatchPredictionCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Safety & Win Likelihood",
+                            text = stringResource(R.string.dash_safety_label),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -503,124 +507,127 @@ fun MatchPredictionCard(
                 )
             }
 
-            // Expandable H2H, Recent Form & Derivation Breakdown
+            // Expandable Actual H2H Results & Team Current Form Percentage Bars
             AnimatedVisibility(
                 visible = isExpanded,
                 enter = expandVertically(spring()) + fadeIn(),
                 exit = shrinkVertically(spring()) + fadeOut(),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    HorizontalDivider(color = neon.cardBorder.copy(alpha = 0.6f))
+                MatchH2hAndFormSection(prediction = prediction)
+            }
+        }
+    }
+}
 
-                    AnalyticsDetailBlock(
-                        title = "Head-to-Head (H2H) History",
-                        body = prediction.h2hSummary,
-                    )
+@Composable
+private fun MatchH2hAndFormSection(
+    prediction: MatchPrediction,
+    resultNote: String = "",
+) {
+    val neon = MaterialTheme.neonColors
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        HorizontalDivider(color = neon.cardBorder.copy(alpha = 0.6f))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            shape = MaterialTheme.shapes.small,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = "${prediction.homeTeam} Form",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = prediction.homeRecentForm,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            shape = MaterialTheme.shapes.small,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = "${prediction.awayTeam} Form",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = prediction.awayRecentForm,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                        }
-                    }
+        if (resultNote.isNotBlank()) {
+            AnalyticsDetailBlock(
+                title = "Result Summary",
+                body = resultNote,
+            )
+        }
 
-                    AnalyticsDetailBlock(
-                        title = "Aggregated Tipster & Model Consensus",
-                        body = prediction.tipsterConsensus,
-                    )
-
-                    // Quantitative Weight Breakdown
+        // Actual H2H Match Results (no percentages)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Head-to-Head (H2H) Match Results",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            if (prediction.h2hMatchResults.isNotEmpty()) {
+                prediction.h2hMatchResults.forEach { resultLine ->
                     Surface(
-                        color = neon.neonGlowSoft,
-                        shape = MaterialTheme.shapes.medium,
-                        border = BorderStroke(1.dp, neon.neonGlow.copy(alpha = 0.35f)),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        shape = MaterialTheme.shapes.small,
+                        border = BorderStroke(1.dp, neon.cardBorder.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.TrendingUp,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "How ${prediction.safetyPercentage}% Safety Was Derived",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-
-                            BreakdownMeterRow("H2H Dominance (30%)", prediction.breakdown.h2hScore)
-                            BreakdownMeterRow("Home Scoring & Clean Sheet (30%)", prediction.breakdown.homeFormScore)
-                            BreakdownMeterRow("Away Road Vulnerability (20%)", prediction.breakdown.awayVulnerabilityScore)
-                            BreakdownMeterRow("Tipster Consensus Signal (20%)", prediction.breakdown.tipsterSignalScore)
-
-                            if (prediction.breakdown.derivationFormulaSummary.isNotBlank()) {
-                                Text(
-                                    text = prediction.breakdown.derivationFormulaSummary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+                        Text(
+                            text = resultLine,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
                     }
                 }
+            } else if (prediction.h2hSummary.isNotBlank()) {
+                Text(
+                    text = prediction.h2hSummary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            } else {
+                Text(
+                    text = "No recent H2H match results available.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (prediction.h2hMatchResults.isNotEmpty() && prediction.h2hSummary.isNotBlank()) {
+                Text(
+                    text = prediction.h2hSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        // Current Team Form Percentage Bars
+        Surface(
+            color = neon.neonGlowSoft,
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, neon.neonGlow.copy(alpha = 0.35f)),
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.TrendingUp,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "Current Team Form",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+
+                TeamFormBarRow(
+                    teamName = prediction.homeTeam,
+                    roleLabel = "Home",
+                    formPercentage = prediction.breakdown.homeFormScore,
+                    recentFormSummary = prediction.homeRecentForm,
+                    barColor = neon.highConfidence,
+                )
+
+                TeamFormBarRow(
+                    teamName = prediction.awayTeam,
+                    roleLabel = "Away",
+                    formPercentage = prediction.breakdown.awayFormScore,
+                    recentFormSummary = prediction.awayRecentForm,
+                    barColor = MaterialTheme.colorScheme.secondary,
+                )
             }
         }
     }
@@ -646,39 +653,53 @@ private fun AnalyticsDetailBlock(
 }
 
 @Composable
-private fun BreakdownMeterRow(
-    label: String,
-    score: Int,
+private fun TeamFormBarRow(
+    teamName: String,
+    roleLabel: String,
+    formPercentage: Int,
+    recentFormSummary: String,
+    barColor: Color,
 ) {
-    val neon = MaterialTheme.neonColors
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
+                text = "$teamName ($roleLabel)",
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "$score%",
+                text = "$formPercentage%",
                 fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = barColor,
             )
         }
         LinearProgressIndicator(
-            progress = { (score / 100f).coerceIn(0f, 1f) },
+            progress = { (formPercentage / 100f).coerceIn(0f, 1f) },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(5.dp)
+                .height(6.dp)
                 .clip(RoundedCornerShape(50)),
-            color = neon.neonGlow,
+            color = barColor,
             trackColor = MaterialTheme.colorScheme.surface,
             strokeCap = StrokeCap.Round,
         )
+        if (recentFormSummary.isNotBlank()) {
+            Text(
+                text = recentFormSummary,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -776,9 +797,224 @@ fun VipLockedPredictionCard(
                     color = neon.highConfidence,
                 )
                 Text(
-                    text = "Safety",
+                    text = "Confidence",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun MatchResultBadge(
+    resultStatus: MatchResultStatus,
+    actualScore: String?,
+    modifier: Modifier = Modifier,
+) {
+    val neon = MaterialTheme.neonColors
+    val (bgColor, borderColor, textColor, icon, text) = when (resultStatus) {
+        MatchResultStatus.EXACT_3_0 -> ResultBadgeStyle(
+            bgColor = neon.highConfidence.copy(alpha = 0.16f),
+            borderColor = neon.highConfidence.copy(alpha = 0.7f),
+            textColor = neon.highConfidence,
+            icon = Icons.Filled.Verified,
+            label = "FT ${actualScore ?: "3-0"} • EXACT 3-0",
+        )
+        MatchResultStatus.HOME_WIN -> ResultBadgeStyle(
+            bgColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+            textColor = MaterialTheme.colorScheme.primary,
+            icon = Icons.Filled.CheckCircle,
+            label = "FT ${actualScore ?: "WIN"} • HOME WIN",
+        )
+        MatchResultStatus.MISSED -> ResultBadgeStyle(
+            bgColor = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+            borderColor = MaterialTheme.colorScheme.error.copy(alpha = 0.6f),
+            textColor = MaterialTheme.colorScheme.error,
+            icon = Icons.Filled.Close,
+            label = "FT ${actualScore ?: "--"} • MISSED",
+        )
+        MatchResultStatus.POSTPONED -> ResultBadgeStyle(
+            bgColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            borderColor = neon.cardBorder,
+            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            icon = Icons.Filled.Schedule,
+            label = "POSTPONED",
+        )
+        MatchResultStatus.PENDING -> ResultBadgeStyle(
+            bgColor = MaterialTheme.colorScheme.surfaceContainer,
+            borderColor = neon.cardBorder,
+            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            icon = Icons.Filled.HourglassBottom,
+            label = "PENDING RESULT",
+        )
+    }
+
+    Surface(
+        modifier = modifier,
+        color = bgColor,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = text,
+                tint = textColor,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = text,
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+private data class ResultBadgeStyle(
+    val bgColor: Color,
+    val borderColor: Color,
+    val textColor: Color,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val label: String,
+)
+
+@Composable
+fun ArchivedMatchCard(
+    prediction: MatchPrediction,
+    rankIndex: Int,
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val neon = MaterialTheme.neonColors
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("archived_match_card_${prediction.id}"),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, neon.cardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "#${rankIndex + 1} • ${prediction.league}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                MatchResultBadge(
+                    resultStatus = prediction.resultStatus,
+                    actualScore = prediction.actualScore,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = prediction.homeTeam,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "vs ${prediction.awayTeam}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = neon.scoreBadgeBg,
+                    border = BorderStroke(1.dp, neon.neonGlow.copy(alpha = 0.7f)),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "TIP",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                            color = neon.scoreBadgeText.copy(alpha = 0.8f),
+                        )
+                        Text(
+                            text = prediction.predictedScore,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = neon.scoreBadgeText,
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${prediction.kickoffTime} • ${prediction.safetyPercentage}% Confidence",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (isExpanded) "Hide match details" else "Show match details",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+
+            AnimatedVisibility(
+                visible = isExpanded,
+                enter = expandVertically(spring()) + fadeIn(),
+                exit = shrinkVertically(spring()) + fadeOut(),
+            ) {
+                MatchH2hAndFormSection(
+                    prediction = prediction,
+                    resultNote = prediction.resultNote,
                 )
             }
         }
