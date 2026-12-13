@@ -1,8 +1,6 @@
 package com.example.data
 
-import com.example.ai.MatchResultJsonParser
 import com.example.ai.PredictionEngine
-import com.example.ai.PredictionJsonParser
 import com.example.model.DailyPredictionRecord
 import com.example.model.MatchPrediction
 import com.example.model.MonthlyArchiveState
@@ -24,9 +22,9 @@ class PredictionRepository(
     }
 
     /**
-     * Enforces daily locking: if grounded verified predictions already exist for [targetDateIso],
-     * returns the locked original predictions without running a new search. Runs the grounded
-     * background search only when no grounded verified predictions have been saved yet for [targetDateIso].
+     * Enforces daily locking: if verified predictions already exist for [targetDateIso],
+     * returns the locked original predictions without running a new search. Fetches real
+     * fixtures once per calendar date and locks them for the rest of the day.
      */
     suspend fun getOrGenerateLockedPredictionsForDate(
         targetDateIso: String = PredictionArchiveManager.todayIso(),
@@ -37,17 +35,12 @@ class PredictionRepository(
         }
 
         val targetDateDisplay = PredictionArchiveManager.formatDisplayDate(targetDateIso)
-        val groundedPayload = aiEngine.fetchGroundedThreeZeroPredictionsJson(
+        val verifiedResult = aiEngine.fetchVerifiedThreeZeroPredictions(
             targetDateIso = targetDateIso,
             targetDateDisplay = targetDateDisplay,
         )
-        if (groundedPayload.rawJson.isBlank()) {
-            throw IllegalStateException("Match prediction service returned an empty payload.")
-        }
-
-        val parsed = PredictionJsonParser.parse(groundedPayload.rawJson, dateIso = targetDateIso)
-        if (parsed.isEmpty()) {
-            throw IllegalStateException("No verified 3-0 match predictions were found for $targetDateDisplay.")
+        if (verifiedResult.predictions.isEmpty()) {
+            throw IllegalStateException("No scheduled 3-0 match predictions were found for $targetDateDisplay.")
         }
 
         val now = System.currentTimeMillis()
@@ -56,8 +49,8 @@ class PredictionRepository(
             generatedAtEpochMillis = now,
             isLocked = true,
             isGroundedVerified = true,
-            groundingSources = groundedPayload.groundingSources,
-            predictions = parsed,
+            groundingSources = verifiedResult.groundingSources,
+            predictions = verifiedResult.predictions,
         )
         val updatedArchive = preferencesRepository.saveLockedDailyRecord(newRecord, targetDateIso)
         return updatedArchive.days.firstOrNull { it.dateIso == targetDateIso } ?: newRecord
@@ -71,15 +64,11 @@ class PredictionRepository(
             return preferencesRepository.getArchiveSnapshot()
         }
         val dateDisplay = PredictionArchiveManager.formatDisplayDate(dateIso)
-        val rawJson = aiEngine.evaluatePastMatchesResultsJson(
+        val updates = aiEngine.evaluatePastMatchesResults(
             dateIso = dateIso,
             dateDisplay = dateDisplay,
             matches = matches,
         )
-        if (rawJson.isBlank()) {
-            throw IllegalStateException("Match result service returned an empty response.")
-        }
-        val updates = MatchResultJsonParser.parse(rawJson)
         if (updates.isEmpty()) {
             throw IllegalStateException("No match results could be retrieved for $dateDisplay.")
         }

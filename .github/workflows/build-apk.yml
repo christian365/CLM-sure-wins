@@ -41,12 +41,17 @@ jobs:
             fi
           fi
 
-      - name: Configure VIP signing secret (optional)
+      - name: Configure app secrets (optional)
         env:
           VIP_CODE_SECRET: ${{ secrets.VIP_CODE_SECRET }}
+          FOOTBALL_DATA_API_KEY: ${{ secrets.FOOTBALL_DATA_API_KEY }}
         run: |
+          : > .env
           if [ -n "$VIP_CODE_SECRET" ]; then
-            printf 'VIP_CODE_SECRET=%s\n' "$VIP_CODE_SECRET" > .env
+            printf 'VIP_CODE_SECRET=%s\n' "$VIP_CODE_SECRET" >> .env
+          fi
+          if [ -n "$FOOTBALL_DATA_API_KEY" ]; then
+            printf 'FOOTBALL_DATA_API_KEY=%s\n' "$FOOTBALL_DATA_API_KEY" >> .env
           fi
 
       - name: Prepare debug keystore
