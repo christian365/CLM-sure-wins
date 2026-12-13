@@ -285,6 +285,9 @@ object PredictionArchiveManager {
             put("actualScore", match.actualScore ?: JSONObject.NULL)
             put("resultStatus", match.resultStatus.name)
             put("resultNote", match.resultNote)
+            put("homeInsightText", match.homeInsightText)
+            put("awayInsightText", match.awayInsightText)
+            put("forecastSummary", match.forecastSummary)
         }
     }
 
@@ -333,6 +336,9 @@ object PredictionArchiveManager {
             actualScore = rawActual,
             resultStatus = status,
             resultNote = obj.optString("resultNote"),
+            homeInsightText = obj.optString("homeInsightText"),
+            awayInsightText = obj.optString("awayInsightText"),
+            forecastSummary = obj.optString("forecastSummary"),
         )
     }
 

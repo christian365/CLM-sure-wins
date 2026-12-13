@@ -83,12 +83,12 @@ fun PreviousDayTabContent(
     onCheckResultsForDate: (String) -> Unit,
     onAutoCheckResults: (String) -> Unit,
     onDismissStatusMessage: () -> Unit,
+    onOpenMatchDetail: (dateIso: String, matchId: String) -> Unit,
 ) {
     val neon = MaterialTheme.neonColors
     val yesterdayIso = state.yesterdayDateIso
     val yesterdayRecord = state.yesterdayRecord
     val isChecking = state.checkingResultsForDateIso == yesterdayIso
-    var expandedMatchIds by rememberSaveable { mutableStateOf(setOf<String>()) }
 
     LaunchedEffect(yesterdayIso, yesterdayRecord?.dateIso) {
         if (yesterdayRecord != null &&
@@ -269,18 +269,10 @@ fun PreviousDayTabContent(
                 items = yesterdayRecord.predictions,
                 key = { _, item -> "prev_${yesterdayRecord.dateIso}_${item.id}" },
             ) { index, match ->
-                val isExpanded = match.id in expandedMatchIds
                 ArchivedMatchCard(
                     prediction = match,
                     rankIndex = index,
-                    isExpanded = isExpanded,
-                    onToggleExpand = {
-                        expandedMatchIds = if (isExpanded) {
-                            expandedMatchIds - match.id
-                        } else {
-                            expandedMatchIds + match.id
-                        }
-                    },
+                    onClick = { onOpenMatchDetail(yesterdayRecord.dateIso, match.id) },
                 )
             }
         }
@@ -292,6 +284,7 @@ fun MonthlyHistoryTabContent(
     state: AppShellState,
     onCheckPendingResults: () -> Unit,
     onCheckResultsForDate: (String) -> Unit,
+    onOpenMatchDetail: (dateIso: String, matchId: String) -> Unit,
     onOpenVip: () -> Unit,
     onDismissStatusMessage: () -> Unit,
 ) {
@@ -299,7 +292,6 @@ fun MonthlyHistoryTabContent(
     val archive = state.archiveState
     var activeFilter by rememberSaveable { mutableStateOf(HistoryFilter.ALL_DAYS) }
     var expandedDayIso by rememberSaveable { mutableStateOf(setOf<String>()) }
-    var expandedMatchKeys by rememberSaveable { mutableStateOf(setOf<String>()) }
 
     val cycleStart = archive.cycleStartDateIso.ifBlank { state.todayDateIso }
     val nextReset = archive.nextResetDateIso.ifBlank { PredictionArchiveManager.addOneMonthIso(cycleStart) }
@@ -576,7 +568,6 @@ fun MonthlyHistoryTabContent(
                     isVipActive = state.isVipActive,
                     isCheckingThisDay = state.checkingResultsForDateIso == day.dateIso,
                     isExpanded = isDayExpanded,
-                    expandedMatchKeys = expandedMatchKeys,
                     onToggleDayExpand = {
                         expandedDayIso = if (isDayExpanded) {
                             expandedDayIso - day.dateIso
@@ -584,13 +575,7 @@ fun MonthlyHistoryTabContent(
                             expandedDayIso + day.dateIso
                         }
                     },
-                    onToggleMatchExpand = { matchKey ->
-                        expandedMatchKeys = if (matchKey in expandedMatchKeys) {
-                            expandedMatchKeys - matchKey
-                        } else {
-                            expandedMatchKeys + matchKey
-                        }
-                    },
+                    onOpenMatchDetail = { matchId -> onOpenMatchDetail(day.dateIso, matchId) },
                     onCheckResults = { onCheckResultsForDate(day.dateIso) },
                     onOpenVip = onOpenVip,
                 )
@@ -607,9 +592,8 @@ private fun ArchivedDayGroupCard(
     isVipActive: Boolean,
     isCheckingThisDay: Boolean,
     isExpanded: Boolean,
-    expandedMatchKeys: Set<String>,
     onToggleDayExpand: () -> Unit,
-    onToggleMatchExpand: (String) -> Unit,
+    onOpenMatchDetail: (matchId: String) -> Unit,
     onCheckResults: () -> Unit,
     onOpenVip: () -> Unit,
 ) {
@@ -728,13 +712,10 @@ private fun ArchivedDayGroupCard(
                                 onUnlockClick = onOpenVip,
                             )
                         } else {
-                            val matchKey = "${day.dateIso}_${match.id}"
-                            val isMatchExpanded = matchKey in expandedMatchKeys
                             ArchivedMatchCard(
                                 prediction = match,
                                 rankIndex = index,
-                                isExpanded = isMatchExpanded,
-                                onToggleExpand = { onToggleMatchExpand(matchKey) },
+                                onClick = { onOpenMatchDetail(match.id) },
                             )
                         }
                     }

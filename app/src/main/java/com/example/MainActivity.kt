@@ -20,9 +20,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.ai.configureAppCheck
 import com.example.ui.MainViewModel
+import android.net.Uri
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
+import com.example.model.PredictionUiState
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.LoginScreen
+import com.example.ui.screens.MatchDetailScreen
 import com.example.ui.screens.RegistrationScreen
 import com.example.ui.screens.VipSubscriptionScreen
 import com.example.ui.theme.ClmSureWinsTheme
@@ -30,6 +35,7 @@ import com.example.ui.theme.ClmSureWinsTheme
 const val ROUTE_LOGIN = "login"
 const val ROUTE_REGISTRATION = "registration"
 const val ROUTE_DASHBOARD = "dashboard"
+const val ROUTE_MATCH_DETAIL = "match_detail"
 const val ROUTE_VIP = "vip_subscription"
 const val ROUTE_ACCOUNT = "account"
 
@@ -131,6 +137,13 @@ private fun ClmNavGraph(viewModel: MainViewModel) {
                 onAutoCheckResults = viewModel::autoCheckResultsIfNeeded,
                 onCheckPendingResults = viewModel::checkNextPendingPastDay,
                 onDismissResultsMessage = viewModel::clearResultsStatusMessage,
+                onOpenMatchDetail = { dateIso, matchId ->
+                    val encodedDate = Uri.encode(dateIso)
+                    val encodedId = Uri.encode(matchId)
+                    navController.navigate("$ROUTE_MATCH_DETAIL/$encodedDate/$encodedId") {
+                        launchSingleTop = true
+                    }
+                },
                 onOpenVip = {
                     viewModel.clearVipFeedback()
                     navController.navigate(ROUTE_VIP)
@@ -138,6 +151,32 @@ private fun ClmNavGraph(viewModel: MainViewModel) {
                 onOpenAccount = {
                     navController.navigate(ROUTE_ACCOUNT)
                 },
+            )
+        }
+
+        composable(
+            route = "$ROUTE_MATCH_DETAIL/{dateIso}/{matchId}",
+            arguments = listOf(
+                navArgument("dateIso") { type = NavType.StringType },
+                navArgument("matchId") { type = NavType.StringType },
+            ),
+        ) { backStackEntry ->
+            val dateIso = backStackEntry.arguments?.getString("dateIso").orEmpty()
+            val matchId = backStackEntry.arguments?.getString("matchId").orEmpty()
+            val dayRecord = state.archiveState.days.firstOrNull { it.dateIso == dateIso }
+            val currentSuccess = state.predictionState as? PredictionUiState.Success
+            val prediction = dayRecord?.predictions?.firstOrNull { it.id == matchId }
+                ?: currentSuccess?.predictions?.firstOrNull { it.id == matchId }
+            val sources = dayRecord?.groundingSources
+                ?: currentSuccess?.groundingSources
+                ?: emptyList()
+
+            MatchDetailScreen(
+                prediction = prediction,
+                isDarkMode = state.isDarkMode,
+                groundingSources = sources,
+                onToggleDarkMode = viewModel::toggleDarkMode,
+                onBack = { navController.popBackStack() },
             )
         }
 

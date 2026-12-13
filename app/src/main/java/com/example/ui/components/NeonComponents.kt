@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExpandLess
@@ -653,7 +654,7 @@ private fun AnalyticsDetailBlock(
 }
 
 @Composable
-private fun TeamFormBarRow(
+fun TeamFormBarRow(
     teamName: String,
     roleLabel: String,
     formPercentage: Int,
@@ -893,8 +894,7 @@ private data class ResultBadgeStyle(
 fun ArchivedMatchCard(
     prediction: MatchPrediction,
     rankIndex: Int,
-    isExpanded: Boolean,
-    onToggleExpand: () -> Unit,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val neon = MaterialTheme.neonColors
@@ -910,7 +910,7 @@ fun ArchivedMatchCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggleExpand)
+                .clickable(onClick = onClick)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1000,21 +1000,10 @@ fun ArchivedMatchCard(
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (isExpanded) "Hide match details" else "Show match details",
+                    imageVector = Icons.Filled.ChevronRight,
+                    contentDescription = "Open match details",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = isExpanded,
-                enter = expandVertically(spring()) + fadeIn(),
-                exit = shrinkVertically(spring()) + fadeOut(),
-            ) {
-                MatchH2hAndFormSection(
-                    prediction = prediction,
-                    resultNote = prediction.resultNote,
                 )
             }
         }

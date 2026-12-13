@@ -42,6 +42,9 @@ data class MatchPrediction(
     val actualScore: String? = null,
     val resultStatus: MatchResultStatus = MatchResultStatus.PENDING,
     val resultNote: String = "",
+    val homeInsightText: String = "",
+    val awayInsightText: String = "",
+    val forecastSummary: String = "",
 ) {
     companion object {
         const val STRICT_SCORE = "3-0"
