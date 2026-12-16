@@ -38,6 +38,21 @@ val FOOTBALL_DATA_SOURCE = GroundingSource(
     uri = "https://www.football-data.org",
 )
 
+val ESPN_SOCCER_SOURCE = GroundingSource(
+    title = "ESPN Global Soccer (All Leagues)",
+    uri = "https://www.espn.com/soccer/scoreboard",
+)
+
+val FOTMOB_SOURCE = GroundingSource(
+    title = "FotMob (Global Leagues)",
+    uri = "https://www.fotmob.com",
+)
+
+val THESPORTSDB_SOURCE = GroundingSource(
+    title = "TheSportsDB (Global Fixtures)",
+    uri = "https://www.thesportsdb.com",
+)
+
 data class RealTeamStanding(
     val teamId: Int,
     val teamName: String,
@@ -81,7 +96,18 @@ data class RealFootballFixture(
     val homeStanding: RealTeamStanding? = null,
     val awayStanding: RealTeamStanding? = null,
     val h2hMatches: List<RealHeadToHeadMatch> = emptyList(),
-)
+    val idPrefix: String = "fd",
+    val externalMatchId: String = "",
+    val leagueSlug: String = "",
+    val source: GroundingSource = FOOTBALL_DATA_SOURCE,
+) {
+    val predictionId: String
+        get() = if (externalMatchId.isNotBlank()) {
+            "${idPrefix}_$externalMatchId"
+        } else {
+            "${idPrefix}_$matchId"
+        }
+}
 
 interface FootballDataSource {
     suspend fun fetchMatchesForDate(
@@ -196,6 +222,11 @@ class FootballDataApiClient(
         withStandings.map { fixture ->
             fixture.copy(h2hMatches = h2hByMatchId[fixture.matchId].orEmpty())
         }
+    }
+
+    fun isApiKeyConfigured(): Boolean {
+        val key = apiKeyProvider().trim()
+        return key.isNotBlank() && key != FOOTBALL_DATA_DEFAULT_PLACEHOLDER
     }
 
     private fun requireConfiguredApiKey(): String {
@@ -486,7 +517,7 @@ object FootballDataParser {
         return homeGoals to awayGoals
     }
 
-    private fun formatUtcToLocal(utcDate: String, timeZone: TimeZone): Pair<String, String> {
+    fun formatUtcToLocal(utcDate: String, timeZone: TimeZone): Pair<String, String> {
         val date = parseUtcTimestamp(utcDate) ?: return utcDate.take(10) to utcDate.take(16)
         val localDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             this.timeZone = timeZone
@@ -497,7 +528,7 @@ object FootballDataParser {
         return localDateFormat.format(date) to kickoffFormat.format(date)
     }
 
-    private fun formatUtcShortDate(utcDate: String): String {
+    fun formatUtcShortDate(utcDate: String): String {
         val date = parseUtcTimestamp(utcDate) ?: return utcDate.take(10)
         val fmt = SimpleDateFormat("dd MMM yyyy", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
@@ -505,19 +536,24 @@ object FootballDataParser {
         return fmt.format(date)
     }
 
-    private fun parseUtcTimestamp(utcDate: String): Date? {
-        if (utcDate.isBlank()) return null
+    fun parseUtcTimestamp(utcDate: String): Date? {
+        val trimmed = utcDate.trim()
+        if (trimmed.isBlank()) return null
         val patterns = listOf(
             "yyyy-MM-dd'T'HH:mm:ss'Z'",
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+            "yyyy-MM-dd'T'HH:mm'Z'",
             "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mmXXX",
+            "yyyy-MM-dd HH:mm:ss",
+            "yyyy-MM-dd HH:mm",
         )
         for (pattern in patterns) {
             val parsed = runCatching {
                 SimpleDateFormat(pattern, Locale.US).apply {
                     isLenient = false
                     timeZone = TimeZone.getTimeZone("UTC")
-                }.parse(utcDate)
+                }.parse(trimmed)
             }.getOrNull()
             if (parsed != null) return parsed
         }
@@ -669,7 +705,7 @@ object FootballDataStatistics {
     ): List<MatchPrediction> {
         val ranked = fixtures
             .sortedByDescending { computeThreeZeroStrengthScore(it) }
-            .take(10)
+            .take(12)
 
         return ranked.map { fixture ->
             val rawStrength = computeThreeZeroStrengthScore(fixture)
@@ -677,7 +713,7 @@ object FootballDataStatistics {
             val homeFormPct = computeFormPercentage(fixture.homeStanding, defaultValue = 62)
             val awayFormPct = computeFormPercentage(fixture.awayStanding, defaultValue = 42)
             MatchPrediction(
-                id = "fd_${fixture.matchId}",
+                id = fixture.predictionId,
                 homeTeam = fixture.homeShortName,
                 awayTeam = fixture.awayShortName,
                 league = fixture.competitionName,
@@ -695,7 +731,7 @@ object FootballDataStatistics {
                     awayFormScore = awayFormPct,
                     awayVulnerabilityScore = (100 - awayFormPct).coerceIn(10, 95),
                     tipsterSignalScore = 0,
-                    derivationFormulaSummary = "League standings, goal differential, and head-to-head stats.",
+                    derivationFormulaSummary = "League standings, goal differential, and head-to-head stats (${fixture.source.title}).",
                 ),
                 predictionDateIso = dateIso,
                 homeInsightText = buildTeamInsightParagraph(fixture.homeShortName, fixture.homeStanding),
@@ -707,7 +743,7 @@ object FootballDataStatistics {
 
     fun buildTeamInsightParagraph(teamName: String, standing: RealTeamStanding?): String {
         if (standing == null) {
-            return "$teamName enters this ${teamName} cup/international fixture with knockout/tournament rotation; check recent head-to-head and matchday lineups."
+            return "$teamName enters this cup or international fixture with knockout/tournament rotation; check recent head-to-head and matchday lineups."
         }
         val letters = standing.formRaw
             .split(',', '-', ' ')
@@ -719,14 +755,22 @@ object FootballDataStatistics {
             val d = letters.count { it == "D" }
             val l = letters.count { it == "L" }
             "In the last ${letters.size} league matches, $teamName have won $w, drawn $d and lost $l."
-        } else {
+        } else if (standing.position > 0) {
             "$teamName currently sit #${standing.position} in the league table with ${standing.points} points."
+        } else {
+            "$teamName hold a ${standing.won}W-${standing.draw}D-${standing.lost}L overall record this season."
         }
 
-        val goalsParagraph = if (standing.playedGames > 0) {
-            "$teamName have scored ${standing.goalsFor} goals and conceded ${standing.goalsAgainst} goals across ${standing.playedGames} league matches (${standing.won}W-${standing.draw}D-${standing.lost}L)."
-        } else {
-            "Season table stats are pending opening matchdays."
+        val goalsParagraph = when {
+            standing.playedGames > 0 && (standing.goalsFor > 0 || standing.goalsAgainst > 0) -> {
+                "$teamName have scored ${standing.goalsFor} goals and conceded ${standing.goalsAgainst} goals across ${standing.playedGames} league matches (${standing.won}W-${standing.draw}D-${standing.lost}L)."
+            }
+            standing.playedGames > 0 -> {
+                "$teamName have recorded ${standing.won} wins, ${standing.draw} draws and ${standing.lost} losses across ${standing.playedGames} matches."
+            }
+            else -> {
+                "Season table stats are pending opening matchdays."
+            }
         }
 
         return "$formParagraph\n\n$goalsParagraph"
@@ -742,9 +786,11 @@ object FootballDataStatistics {
         val h = fixture.homeStanding
         val a = fixture.awayStanding
 
-        val goalsOutlook = if (h != null && a != null && h.playedGames > 0 && a.playedGames > 0) {
+        val goalsOutlook = if (h != null && a != null && h.playedGames > 0 && a.playedGames > 0 &&
+            (h.goalsFor > 0 || h.goalsAgainst > 0) && (a.goalsFor > 0 || a.goalsAgainst > 0)
+        ) {
             val expectedHomeGoals = (h.goalsFor.toDouble() / h.playedGames + a.goalsAgainst.toDouble() / a.playedGames) / 2.0
-            val expectedAwayGoals = (a.goalsFor.toDouble() / a.playedGames + h.goalsAgainst.toDouble() / h.playedGames) / 2.0
+            val expectedAwayGoals = (a.goalsFor.toDouble() / a.playedGames + h.goalsAgainst.toDouble() / a.playedGames) / 2.0
             val totalExpected = expectedHomeGoals + expectedAwayGoals
             val ouSuggestion = if (totalExpected >= 2.35) "Over 2.5 goals" else "Under 2.5 goals"
             val bttsSuggestion = if (expectedAwayGoals < 0.95) "No" else "Yes"
@@ -766,11 +812,14 @@ object FootballDataStatistics {
         predictions: List<MatchPrediction>,
         apiMatches: List<RealFootballFixture>,
     ): List<MatchResultUpdate> {
-        val byMatchId = apiMatches.associateBy { it.matchId }
+        val byPredictionId = apiMatches.associateBy { it.predictionId }
+        val byNumericFdId = apiMatches.filter { it.idPrefix == "fd" }.associateBy { it.matchId }
 
         return predictions.map { prediction ->
-            val numericId = prediction.id.removePrefix("fd_").toIntOrNull()
-            val matched = (numericId?.let { byMatchId[it] }) ?: findByTeams(prediction, apiMatches)
+            val numericFdId = prediction.id.removePrefix("fd_").toIntOrNull()
+            val matched = byPredictionId[prediction.id]
+                ?: (if (prediction.id.startsWith("fd_")) numericFdId?.let { byNumericFdId[it] } else null)
+                ?: findByTeams(prediction, apiMatches)
 
             if (matched == null) {
                 MatchResultUpdate(
@@ -841,16 +890,34 @@ object FootballDataStatistics {
         val targetHome = normalizeTeamName(prediction.homeTeam)
         val targetAway = normalizeTeamName(prediction.awayTeam)
         return apiMatches.firstOrNull { m ->
-            val mHome = normalizeTeamName(m.homeTeamName)
-            val mHomeShort = normalizeTeamName(m.homeShortName)
-            val mAway = normalizeTeamName(m.awayTeamName)
-            val mAwayShort = normalizeTeamName(m.awayShortName)
-            val homeMatch = mHome == targetHome || mHomeShort == targetHome ||
-                mHome.contains(targetHome) || targetHome.contains(mHomeShort)
-            val awayMatch = mAway == targetAway || mAwayShort == targetAway ||
-                mAway.contains(targetAway) || targetAway.contains(mAwayShort)
-            homeMatch && awayMatch
+            teamsMatch(targetHome, m.homeTeamName, m.homeShortName) &&
+                teamsMatch(targetAway, m.awayTeamName, m.awayShortName)
         }
+    }
+
+    fun teamsMatch(
+        normalizedTarget: String,
+        candidateFull: String,
+        candidateShort: String,
+    ): Boolean {
+        if (normalizedTarget.isBlank()) return false
+        val mFull = normalizeTeamName(candidateFull)
+        val mShort = normalizeTeamName(candidateShort)
+        if (mFull == normalizedTarget || mShort == normalizedTarget) return true
+        if (normalizedTarget.length >= 4 && (mFull.contains(normalizedTarget) || mShort.contains(normalizedTarget))) return true
+        if (mShort.length >= 4 && normalizedTarget.contains(mShort)) return true
+        if (mFull.length >= 4 && normalizedTarget.contains(mFull)) return true
+        return false
+    }
+
+    fun areSameFixture(a: RealFootballFixture, b: RealFootballFixture): Boolean {
+        if (a.localDateIso.isNotBlank() && b.localDateIso.isNotBlank() && a.localDateIso != b.localDateIso) {
+            return false
+        }
+        val aHome = normalizeTeamName(a.homeShortName.ifBlank { a.homeTeamName })
+        val aAway = normalizeTeamName(a.awayShortName.ifBlank { a.awayTeamName })
+        return teamsMatch(aHome, b.homeTeamName, b.homeShortName) &&
+            teamsMatch(aAway, b.awayTeamName, b.awayShortName)
     }
 
     fun normalizeTeamName(raw: String): String {
@@ -858,8 +925,13 @@ object FootballDataStatistics {
         return decomposed
             .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
             .lowercase(Locale.US)
-            .replace(Regex("\\b(fc|cf|sc|ac|as|afc|fk|bk|if|sd|cd|ud|rc|rcd)\\b"), " ")
             .replace(Regex("[^a-z0-9]+"), " ")
+            .replace(Regex("\\b(fc|cf|sc|ac|as|afc|fk|bk|if|sd|cd|ud|rc|rcd|sv|sk|nk)\\b"), " ")
+            .replace(Regex("\\butd\\b"), "united")
+            .replace(Regex("\\bman\\b"), "manchester")
+            .replace(Regex("\\bst\\b"), "saint")
+            .replace(Regex("\\bpsg\\b"), "paris saint germain")
+            .replace(Regex("\\s+"), " ")
             .trim()
     }
 }

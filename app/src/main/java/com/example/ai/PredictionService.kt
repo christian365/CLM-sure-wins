@@ -1,10 +1,11 @@
 package com.example.ai
 
 import android.util.Log
+import com.example.data.ESPN_SOCCER_SOURCE
 import com.example.data.FOOTBALL_DATA_SOURCE
-import com.example.data.FootballDataApiClient
 import com.example.data.FootballDataSource
 import com.example.data.FootballDataStatistics
+import com.example.data.MultiSourceFootballDataClient
 import com.example.data.RealFootballFixture
 import com.example.model.ConfidenceBreakdown
 import com.example.model.GroundingSource
@@ -67,7 +68,7 @@ interface PredictionEngine {
 }
 
 class FirebaseAiPredictionEngine(
-    private val footballDataSource: FootballDataSource = FootballDataApiClient(),
+    private val footballDataSource: FootballDataSource = MultiSourceFootballDataClient(),
 ) : PredictionEngine {
 
     private val rankingSchema by lazy {
@@ -76,12 +77,12 @@ class FirebaseAiPredictionEngine(
                 "rankings" to Schema.array(
                     items = Schema.obj(
                         properties = mapOf(
-                            "id" to Schema.string(description = "Exact fixture id from the input list, e.g. fd_12345"),
+                            "id" to Schema.string(description = "Exact fixture id from the input list, e.g. fd_12345 or espn_67890"),
                             "safetyPercentage" to Schema.integer(description = "Strict 3-0 home win prediction confidence percentage from 65 to 96"),
                             "h2hSummary" to Schema.string(description = "Concise factual H2H summary using match scorelines and win/draw counts without percentages"),
                         ),
                     ),
-                    description = "Top 10 (or fewer) verified fixtures ranked highest to lowest for a strict 3-0 home win",
+                    description = "Top 12 (or fewer) verified fixtures ranked highest to lowest for a strict 3-0 home win",
                 ),
             ),
         )
@@ -90,7 +91,7 @@ class FirebaseAiPredictionEngine(
     private val rankingSystemPrompt = content {
         text(
             "You are a football quantitative analyst ranking REAL scheduled fixtures for strict 3-0 home win probability. " +
-                "Evaluate ONLY the provided fixture IDs from football-data.org. " +
+                "Evaluate ONLY the provided fixture IDs from the live match feeds. " +
                 "Do NOT invent teams or scores, and do NOT include percentages inside h2hSummary."
         )
     }
@@ -124,14 +125,14 @@ class FirebaseAiPredictionEngine(
         targetDateIso: String,
         targetDateDisplay: String,
     ): VerifiedPredictionsResult {
-        // 1. Always load real fixtures strictly for targetDateIso from football-data.org
+        // 1. Load real fixtures strictly for targetDateIso across all configured global feeds
         val realFixtures = footballDataSource.fetchMatchesForDate(
             dateIso = targetDateIso,
             excludeNonPlayable = true,
         )
         if (realFixtures.isEmpty()) {
             throw IllegalStateException(
-                "No scheduled football fixtures were found on $targetDateDisplay ($targetDateIso) in supported leagues."
+                "No scheduled football fixtures were found on $targetDateDisplay ($targetDateIso) across global match feeds."
             )
         }
 
@@ -142,15 +143,15 @@ class FirebaseAiPredictionEngine(
         )
         val shortlisted = enrichedFixtures
             .sortedByDescending { FootballDataStatistics.computeThreeZeroStrengthScore(it) }
-            .take(12)
+            .take(15)
 
         val baselinePredictions = FootballDataStatistics.buildPredictionsFromRealFixtures(
             fixtures = shortlisted,
             dateIso = targetDateIso,
         )
 
-        // 3. Optionally refine confidence % & H2H commentary with free-tier Firebase AI (no paid search tool).
-        // Real teams, kickoff times, H2H scorelines, and form bars always remain locked to football-data.org truth.
+        // 3. Optionally refine confidence % & H2H commentary with Firebase AI (no paid search tool).
+        // Real teams, kickoff times, H2H scorelines, and form bars always remain locked to live fixture feeds.
         val refinedPredictions = try {
             refineRankingsWithFirebaseAi(
                 targetDateIso = targetDateIso,
@@ -161,13 +162,18 @@ class FirebaseAiPredictionEngine(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "AI confidence refinement unavailable (${e.message}); using real football-data.org statistical rankings.")
+            Log.w(TAG, "AI confidence refinement unavailable (${e.message}); using real statistical rankings.")
             baselinePredictions
         }
 
+        val contributedSources = realFixtures
+            .map { it.source }
+            .distinctBy { it.uri }
+            .ifEmpty { listOf(FOOTBALL_DATA_SOURCE, ESPN_SOCCER_SOURCE) }
+
         return VerifiedPredictionsResult(
             predictions = refinedPredictions,
-            groundingSources = listOf(FOOTBALL_DATA_SOURCE),
+            groundingSources = contributedSources,
         )
     }
 
@@ -195,7 +201,7 @@ class FirebaseAiPredictionEngine(
     ): List<MatchPrediction> {
         val baselineById = baseline.associateBy { it.id }
         val fixtureContext = fixtures.joinToString("\n") { f ->
-            val id = "fd_${f.matchId}"
+            val id = f.predictionId
             val hStand = f.homeStanding?.let {
                 "Pos#${it.position}, ${it.playedGames}P ${it.won}W-${it.draw}D-${it.lost}L, ${it.points}pts, GF:${it.goalsFor} GA:${it.goalsAgainst}, Form:${it.formRaw}"
             } ?: "No table data"
@@ -209,7 +215,7 @@ class FirebaseAiPredictionEngine(
         }
 
         val prompt = """
-            Analyze these REAL football fixtures scheduled on $targetDateDisplay ($targetDateIso) and rank up to 10 strongest home favorites for a strict 3-0 home win:
+            Analyze these REAL football fixtures scheduled on $targetDateDisplay ($targetDateIso) and rank up to 12 strongest home favorites for a strict 3-0 home win:
             $fixtureContext
 
             Rules:
@@ -252,16 +258,16 @@ class FirebaseAiPredictionEngine(
             )
         }
 
-        // Fill any remaining real fixtures up to 10 if AI returned fewer
+        // Fill any remaining real fixtures up to 12 if AI returned fewer
         if (merged.size < baseline.size) {
             for (item in baseline) {
-                if (item.id !in seenIds && merged.size < 10) {
+                if (item.id !in seenIds && merged.size < 12) {
                     merged.add(item)
                 }
             }
         }
 
-        return if (merged.isEmpty()) baseline else merged.sortedByDescending { it.safetyPercentage }.take(10)
+        return if (merged.isEmpty()) baseline else merged.sortedByDescending { it.safetyPercentage }.take(12)
     }
 
     private suspend fun streamContentText(model: GenerativeModel, prompt: String): String {
