@@ -18,6 +18,8 @@ import java.util.concurrent.TimeUnit
 
 object PredictionArchiveManager {
 
+    const val CURRENT_ENGINE_VERSION = 2
+
     fun todayIso(
         nowMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault(),
@@ -127,7 +129,8 @@ object PredictionArchiveManager {
         val shouldPreserveExisting = existing != null &&
             existing.isLocked &&
             existing.predictions.isNotEmpty() &&
-            (existing.isGroundedVerified || !record.isGroundedVerified)
+            (existing.isGroundedVerified || !record.isGroundedVerified) &&
+            existing.engineVersion >= record.engineVersion
         if (shouldPreserveExisting) {
             return rolled
         }
@@ -197,6 +200,7 @@ object PredictionArchiveManager {
                         }
                         put("groundingSources", sourcesArray)
                         put("resultsLastCheckedEpochMillis", day.resultsLastCheckedEpochMillis)
+                        put("engineVersion", day.engineVersion)
                         val matchesArray = JSONArray()
                         day.predictions.forEach { match ->
                             matchesArray.put(serializeMatch(match))
@@ -248,6 +252,7 @@ object PredictionArchiveManager {
                             groundingSources = sources,
                             resultsLastCheckedEpochMillis = dayObj.optLong("resultsLastCheckedEpochMillis", 0L),
                             predictions = predictions,
+                            engineVersion = dayObj.optInt("engineVersion", 1),
                         )
                     )
                 }

@@ -141,9 +141,16 @@ class FirebaseAiPredictionEngine(
             fixtures = realFixtures,
             dateIso = targetDateIso,
         )
-        val shortlisted = enrichedFixtures
+        val verifiedShortlist = enrichedFixtures
+            .filter { FootballDataStatistics.hasVerifiedStatisticalBacking(it) && FootballDataStatistics.computeThreeZeroStrengthScore(it) >= 58.0 }
             .sortedByDescending { FootballDataStatistics.computeThreeZeroStrengthScore(it) }
-            .take(15)
+        val shortlisted = (if (verifiedShortlist.isNotEmpty()) {
+            verifiedShortlist
+        } else {
+            enrichedFixtures
+                .filterNot { it.homeStanding == null && it.awayStanding != null }
+                .sortedByDescending { FootballDataStatistics.computeThreeZeroStrengthScore(it) }
+        }).take(15)
 
         val baselinePredictions = FootballDataStatistics.buildPredictionsFromRealFixtures(
             fixtures = shortlisted,

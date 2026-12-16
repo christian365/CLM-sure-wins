@@ -387,7 +387,7 @@ object FootballDataParser {
                 val competitionCode = competition?.optString("code").orEmpty().trim()
                 val competitionName = competition?.optString("name").orEmpty().ifBlank { "League Match" }
                 val utcDate = obj.optString("utcDate").trim()
-                val (localDate, kickoffDisplay) = formatUtcToLocal(utcDate, timeZone)
+                val (localDate, kickoffDisplay) = formatUtcToLocalStrict(utcDate, timeZone) ?: continue
 
                 val homeObj = obj.optJSONObject("homeTeam") ?: continue
                 val awayObj = obj.optJSONObject("awayTeam") ?: continue
@@ -517,8 +517,8 @@ object FootballDataParser {
         return homeGoals to awayGoals
     }
 
-    fun formatUtcToLocal(utcDate: String, timeZone: TimeZone): Pair<String, String> {
-        val date = parseUtcTimestamp(utcDate) ?: return utcDate.take(10) to utcDate.take(16)
+    fun formatUtcToLocalStrict(utcDate: String, timeZone: TimeZone): Pair<String, String>? {
+        val date = parseUtcTimestamp(utcDate) ?: return null
         val localDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             this.timeZone = timeZone
         }
@@ -526,6 +526,10 @@ object FootballDataParser {
             this.timeZone = timeZone
         }
         return localDateFormat.format(date) to kickoffFormat.format(date)
+    }
+
+    fun formatUtcToLocal(utcDate: String, timeZone: TimeZone): Pair<String, String> {
+        return formatUtcToLocalStrict(utcDate, timeZone) ?: (utcDate.take(10) to utcDate.take(16))
     }
 
     fun formatUtcShortDate(utcDate: String): String {
@@ -657,15 +661,63 @@ object FootballDataStatistics {
         return "Last ${fixture.h2hMatches.size} meetings: ${fixture.homeShortName} $homeWins W • $draws D • ${fixture.awayShortName} $awayWins W"
     }
 
+    private val NON_MAINSTREAM_COMPETITION_REGEX = Regex(
+        "\\b(women|woman|womens|fem|femenil|femenina|feminine|frauen|dames|kvinner|uwcl|wsl|nwsl|u17|u18|u19|u20|u21|u23|under\\s*19|under\\s*21|youth|juniors|primavera|reserve|reserves|friendly|friendlies|club\\s+friendly|amateur)\\b",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun isMainstreamSeniorMenCompetition(
+        leagueName: String,
+        leagueSlug: String,
+        homeName: String,
+        awayName: String,
+    ): Boolean {
+        val slugLower = leagueSlug.lowercase(Locale.US)
+        if (slugLower.contains("women") || slugLower.contains(".w.") || slugLower.endsWith(".w") ||
+            slugLower.contains("uwcl") || slugLower.contains("wsl") || slugLower.contains("nwsl") ||
+            slugLower.contains("friendly") || slugLower.contains("youth") ||
+            slugLower.contains("u19") || slugLower.contains("u21")
+        ) {
+            return false
+        }
+        val combined = "$leagueName $homeName $awayName"
+        if (NON_MAINSTREAM_COMPETITION_REGEX.containsMatchIn(combined)) return false
+        if (Regex("\\b[Ww]\\b").containsMatchIn(leagueName) ||
+            leagueName.contains("(W)", ignoreCase = true) ||
+            homeName.contains("(W)", ignoreCase = true) ||
+            awayName.contains("(W)", ignoreCase = true)
+        ) {
+            return false
+        }
+        return true
+    }
+
+    fun hasVerifiedStatisticalBacking(fixture: RealFootballFixture): Boolean {
+        // Never endorse an unranked lower-tier home side against a ranked away opponent
+        if (fixture.homeStanding == null && fixture.awayStanding != null) return false
+        return fixture.homeStanding != null || fixture.h2hMatches.isNotEmpty()
+    }
+
     fun computeThreeZeroStrengthScore(fixture: RealFootballFixture): Double {
-        val homeForm = computeFormPercentage(fixture.homeStanding, defaultValue = 58)
-        val awayForm = computeFormPercentage(fixture.awayStanding, defaultValue = 45)
+        val homeDefault = when {
+            fixture.homeStanding == null && fixture.awayStanding != null -> 34
+            else -> 50
+        }
+        val awayDefault = when {
+            fixture.homeStanding != null && fixture.awayStanding == null -> 38
+            else -> 50
+        }
+
+        val homeForm = computeFormPercentage(fixture.homeStanding, defaultValue = homeDefault)
+        val awayForm = computeFormPercentage(fixture.awayStanding, defaultValue = awayDefault)
         val formEdge = (homeForm - awayForm).toDouble()
 
         val attackDefenseEdge = run {
             val h = fixture.homeStanding
             val a = fixture.awayStanding
-            if (h != null && a != null && h.playedGames > 0 && a.playedGames > 0) {
+            if (h != null && a != null && h.playedGames > 0 && a.playedGames > 0 &&
+                (h.goalsFor > 0 || h.goalsAgainst > 0) && (a.goalsFor > 0 || a.goalsAgainst > 0)
+            ) {
                 val homeGfPg = h.goalsFor.toDouble() / h.playedGames
                 val homeGaPg = h.goalsAgainst.toDouble() / h.playedGames
                 val awayGfPg = a.goalsFor.toDouble() / a.playedGames
@@ -703,9 +755,19 @@ object FootballDataStatistics {
         fixtures: List<RealFootballFixture>,
         dateIso: String,
     ): List<MatchPrediction> {
-        val ranked = fixtures
+        val verifiedCandidates = fixtures
+            .filter { hasVerifiedStatisticalBacking(it) && computeThreeZeroStrengthScore(it) >= 58.0 }
             .sortedByDescending { computeThreeZeroStrengthScore(it) }
-            .take(12)
+
+        val rankedPool = if (verifiedCandidates.isNotEmpty()) {
+            verifiedCandidates
+        } else {
+            fixtures
+                .filterNot { it.homeStanding == null && it.awayStanding != null }
+                .sortedByDescending { computeThreeZeroStrengthScore(it) }
+        }
+
+        val ranked = rankedPool.take(12)
 
         return ranked.map { fixture ->
             val rawStrength = computeThreeZeroStrengthScore(fixture)

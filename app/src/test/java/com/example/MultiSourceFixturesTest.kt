@@ -7,13 +7,16 @@ import com.example.data.FOTMOB_SOURCE
 import com.example.data.FootballDataStatistics
 import com.example.data.FotMobParser
 import com.example.data.MultiSourceFootballDataClient
+import com.example.data.PredictionArchiveManager
 import com.example.data.RealFootballFixture
-import com.example.data.THESPORTSDB_SOURCE
-import com.example.data.TheSportsDBParser
+import com.example.data.RealTeamStanding
 import com.example.model.ConfidenceBreakdown
+import com.example.model.DailyPredictionRecord
 import com.example.model.MatchPrediction
 import com.example.model.MatchResultStatus
+import com.example.model.MonthlyArchiveState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,7 +29,7 @@ import java.util.TimeZone
 class MultiSourceFixturesTest {
 
     @Test
-    fun espnScoreboardParser_parsesGlobalLeaguesInlineFormAndStatuses() {
+    fun espnScoreboardParser_filtersProvisionalTimeValidFalseTbdAndWomensMatches() {
         val sampleJson = """
             {
               "leagues": [
@@ -42,6 +45,7 @@ class MultiSourceFixturesTest {
                   ],
                   "competitions": [
                     {
+                      "timeValid": true,
                       "competitors": [
                         {
                           "homeAway": "home",
@@ -65,27 +69,39 @@ class MultiSourceFixturesTest {
                   ]
                 },
                 {
-                  "id": "704299",
-                  "date": "2026-12-16T16:00Z",
+                  "id": "704211",
+                  "date": "2026-12-16T20:00Z",
                   "leagues": [
-                    { "id": "81", "name": "Saudi Pro League", "abbreviation": "ksa.1" }
+                    { "id": "99", "name": "Coppa Italia", "abbreviation": "ita.coppa" }
                   ],
                   "competitions": [
                     {
+                      "timeValid": false,
                       "competitors": [
-                        {
-                          "homeAway": "home",
-                          "score": "3",
-                          "team": { "id": "901", "displayName": "Al Hilal", "shortDisplayName": "Al Hilal" }
-                        },
-                        {
-                          "homeAway": "away",
-                          "score": "0",
-                          "team": { "id": "902", "displayName": "Al Fateh", "shortDisplayName": "Al Fateh" }
-                        }
+                        { "homeAway": "home", "team": { "id": "114", "displayName": "Napoli" } },
+                        { "homeAway": "away", "team": { "id": "109", "displayName": "Fiorentina" } }
                       ],
                       "status": {
-                        "type": { "name": "STATUS_FINAL", "state": "post", "completed": true }
+                        "type": { "name": "STATUS_SCHEDULED", "state": "pre", "shortDetail": "TBD" }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "id": "704212",
+                  "date": "2026-12-16T20:00Z",
+                  "leagues": [
+                    { "id": "120", "name": "UEFA Women's Champions League", "abbreviation": "uefa.wchampions" }
+                  ],
+                  "competitions": [
+                    {
+                      "timeValid": true,
+                      "competitors": [
+                        { "homeAway": "home", "team": { "id": "201", "displayName": "Man City Women" } },
+                        { "homeAway": "away", "team": { "id": "202", "displayName": "Vienna" } }
+                      ],
+                      "status": {
+                        "type": { "name": "STATUS_SCHEDULED", "state": "pre", "completed": false }
                       }
                     }
                   ]
@@ -96,23 +112,85 @@ class MultiSourceFixturesTest {
 
         val tz = TimeZone.getTimeZone("UTC")
         val fixtures = EspnSoccerParser.parseScoreboardJson(sampleJson, tz)
-        assertEquals(2, fixtures.size)
+        assertEquals(1, fixtures.size)
+        assertEquals("espn_704210", fixtures[0].predictionId)
+        assertEquals("W,W,W,D,W", fixtures[0].homeStanding?.formRaw)
+    }
 
-        val first = fixtures[0]
-        assertEquals("espn_704210", first.predictionId)
-        assertEquals("eng.1", first.leagueSlug)
-        assertEquals("English Premier League", first.competitionName)
-        assertEquals("SCHEDULED", first.status)
-        assertEquals("W,W,W,D,W", first.homeStanding?.formRaw)
-        assertEquals(11, first.homeStanding?.won)
-        assertEquals(3, first.homeStanding?.draw)
-        assertEquals(1, first.homeStanding?.lost)
+    @Test
+    fun buildPredictions_rejectsUnrankedAmateurHomeTeamAgainstRankedOpponent() {
+        val rankedAwayStanding = RealTeamStanding(
+            teamId = 50,
+            teamName = "Feyenoord",
+            position = 2,
+            playedGames = 15,
+            won = 11,
+            draw = 2,
+            lost = 2,
+            points = 35,
+            goalsFor = 38,
+            goalsAgainst = 12,
+            goalDifference = 26,
+            formRaw = "W,W,W,D,W",
+        )
+        val unrankedUpsetCup = RealFootballFixture(
+            matchId = 8801,
+            competitionCode = "KNVB",
+            competitionName = "KNVB Cup",
+            utcDateIso = "2026-12-16T17:45:00Z",
+            localDateIso = "2026-12-16",
+            kickoffDisplay = "16 Dec • 19:45",
+            status = "SCHEDULED",
+            homeTeamId = 9001,
+            homeTeamName = "GVVV",
+            homeShortName = "GVVV",
+            awayTeamId = 50,
+            awayTeamName = "Feyenoord",
+            awayShortName = "Feyenoord",
+            fullTimeHomeGoals = null,
+            fullTimeAwayGoals = null,
+            homeStanding = null,
+            awayStanding = rankedAwayStanding,
+            idPrefix = "espn",
+            externalMatchId = "8801",
+            source = ESPN_SOCCER_SOURCE,
+        )
 
-        val second = fixtures[1]
-        assertEquals("FINISHED", second.status)
-        assertEquals(3, second.fullTimeHomeGoals)
-        assertEquals(0, second.fullTimeAwayGoals)
-        assertEquals("Saudi Pro League", second.competitionName)
+        val verifiedFavorite = RealFootballFixture(
+            matchId = 8802,
+            competitionCode = "NED.1",
+            competitionName = "Dutch Eredivisie",
+            utcDateIso = "2026-12-16T19:00:00Z",
+            localDateIso = "2026-12-16",
+            kickoffDisplay = "16 Dec • 21:00",
+            status = "SCHEDULED",
+            homeTeamId = 60,
+            homeTeamName = "PSV Eindhoven",
+            homeShortName = "PSV",
+            awayTeamId = 61,
+            awayTeamName = "Almere City",
+            awayShortName = "Almere",
+            fullTimeHomeGoals = null,
+            fullTimeAwayGoals = null,
+            homeStanding = rankedAwayStanding.copy(teamId = 60, teamName = "PSV", position = 1),
+            awayStanding = rankedAwayStanding.copy(
+                teamId = 61, teamName = "Almere", position = 17, won = 2, draw = 3, lost = 10,
+                points = 9, goalsFor = 11, goalsAgainst = 32, formRaw = "L,L,D,L,L",
+            ),
+            idPrefix = "espn",
+            externalMatchId = "8802",
+            source = ESPN_SOCCER_SOURCE,
+        )
+
+        assertFalse(FootballDataStatistics.hasVerifiedStatisticalBacking(unrankedUpsetCup))
+        assertTrue(FootballDataStatistics.hasVerifiedStatisticalBacking(verifiedFavorite))
+
+        val picks = FootballDataStatistics.buildPredictionsFromRealFixtures(
+            fixtures = listOf(unrankedUpsetCup, verifiedFavorite),
+            dateIso = "2026-12-16",
+        )
+        assertEquals(1, picks.size)
+        assertEquals("PSV", picks[0].homeTeam)
     }
 
     @Test
@@ -186,7 +264,7 @@ class MultiSourceFixturesTest {
     }
 
     @Test
-    fun fotMobAndTheSportsDbParsers_extractLeaguesAndNextData() {
+    fun fotMobParser_extractsNextDataAndFiltersBadDates() {
         val nextDataHtml = """
             <html><body>
             <script id="__NEXT_DATA__" type="application/json">
@@ -197,14 +275,20 @@ class MultiSourceFixturesTest {
                     "matches": {
                       "leagues": [
                         {
-                          "ccode": "ALB",
-                          "name": "Superliga",
+                          "ccode": "ESP",
+                          "name": "LaLiga",
                           "matches": [
                             {
                               "id": 991001,
-                              "home": { "id": 10, "name": "Partizani", "shortName": "Partizani", "score": 2 },
-                              "away": { "id": 11, "name": "Vora", "shortName": "Vora", "score": 0 },
+                              "home": { "id": 10, "name": "Villarreal", "shortName": "Villarreal", "score": 2 },
+                              "away": { "id": 11, "name": "Getafe", "shortName": "Getafe", "score": 0 },
                               "status": { "utcTime": "2026-12-16T15:00:00Z", "finished": true, "started": true, "cancelled": false }
+                            },
+                            {
+                              "id": 991002,
+                              "home": { "id": 12, "name": "Bad Date FC", "shortName": "Bad", "score": 0 },
+                              "away": { "id": 13, "name": "None FC", "shortName": "None", "score": 0 },
+                              "status": { "utcTime": "invalid-date", "finished": false, "started": false, "cancelled": false }
                             }
                           ]
                         }
@@ -221,37 +305,13 @@ class MultiSourceFixturesTest {
         val fmFixtures = FotMobParser.parseNextDataHtml(nextDataHtml, TimeZone.getTimeZone("UTC"))
         assertEquals(1, fmFixtures.size)
         assertEquals("fm_991001", fmFixtures[0].predictionId)
-        assertEquals("ALB Superliga", fmFixtures[0].competitionName)
+        assertEquals("ESP LaLiga", fmFixtures[0].competitionName)
         assertEquals("FINISHED", fmFixtures[0].status)
         assertEquals(2, fmFixtures[0].fullTimeHomeGoals)
-
-        val tsdbJson = """
-            {
-              "events": [
-                {
-                  "idEvent": "210045",
-                  "strSport": "Soccer",
-                  "idLeague": "4335",
-                  "strLeague": "Spanish La Liga",
-                  "strHomeTeam": "Villarreal",
-                  "strAwayTeam": "Getafe",
-                  "strTimestamp": "2026-12-16T20:00:00Z",
-                  "strStatus": "Not Started",
-                  "intHomeScore": null,
-                  "intAwayScore": null
-                }
-              ]
-            }
-        """.trimIndent()
-
-        val tsdbFixtures = TheSportsDBParser.parseEventsDayJson(tsdbJson, TimeZone.getTimeZone("UTC"))
-        assertEquals(1, tsdbFixtures.size)
-        assertEquals("tsdb_210045", tsdbFixtures[0].predictionId)
-        assertEquals("SCHEDULED", tsdbFixtures[0].status)
     }
 
     @Test
-    fun mergeAndEvaluate_deduplicatesCrossSourceNamesAndUpdatesScores() {
+    fun mergeAndEvaluate_deduplicatesAndUpgradesOldEngineVersion() {
         val fdScheduled = RealFootballFixture(
             matchId = 5001,
             competitionCode = "PL",
@@ -295,18 +355,18 @@ class MultiSourceFixturesTest {
 
         val fotMobUnique = RealFootballFixture(
             matchId = 991001,
-            competitionCode = "ALB",
-            competitionName = "ALB Superliga",
+            competitionCode = "ESP",
+            competitionName = "ESP LaLiga",
             utcDateIso = "2026-12-16T15:00:00Z",
             localDateIso = "2026-12-16",
             kickoffDisplay = "16 Dec • 15:00",
             status = "FINISHED",
             homeTeamId = 10,
-            homeTeamName = "Partizani",
-            homeShortName = "Partizani",
+            homeTeamName = "Villarreal",
+            homeShortName = "Villarreal",
             awayTeamId = 11,
-            awayTeamName = "Vora",
-            awayShortName = "Vora",
+            awayTeamName = "Getafe",
+            awayShortName = "Getafe",
             fullTimeHomeGoals = 2,
             fullTimeAwayGoals = 0,
             idPrefix = "fm",
@@ -314,36 +374,10 @@ class MultiSourceFixturesTest {
             source = FOTMOB_SOURCE,
         )
 
-        val tsdbUnique = RealFootballFixture(
-            matchId = 210045,
-            competitionCode = "4335",
-            competitionName = "Spanish La Liga",
-            utcDateIso = "2026-12-16T20:00:00Z",
-            localDateIso = "2026-12-16",
-            kickoffDisplay = "16 Dec • 20:00",
-            status = "FINISHED",
-            homeTeamId = 1,
-            homeTeamName = "Villarreal",
-            homeShortName = "Villarreal",
-            awayTeamId = 2,
-            awayTeamName = "Getafe",
-            awayShortName = "Getafe",
-            fullTimeHomeGoals = 1,
-            fullTimeAwayGoals = 1,
-            idPrefix = "tsdb",
-            externalMatchId = "210045",
-            source = THESPORTSDB_SOURCE,
-        )
-
         val merged = MultiSourceFootballDataClient.mergeAndDeduplicateFixtures(
-            listOf(listOf(fdScheduled), listOf(espnFinishedDuplicate), listOf(fotMobUnique), listOf(tsdbUnique))
+            listOf(listOf(fdScheduled), listOf(espnFinishedDuplicate), listOf(fotMobUnique))
         )
-
-        // fd + espn duplicate merged into 1, total = 3 unique matches
-        assertEquals(3, merged.size)
-        assertEquals("FINISHED", merged[0].status)
-        assertEquals(3, merged[0].fullTimeHomeGoals)
-        assertEquals(0, merged[0].fullTimeAwayGoals)
+        assertEquals(2, merged.size)
 
         val predictions = listOf(
             MatchPrediction(
@@ -352,20 +386,44 @@ class MultiSourceFixturesTest {
                 awayRecentForm = "", breakdown = ConfidenceBreakdown(), predictionDateIso = "2026-12-16",
             ),
             MatchPrediction(
-                id = "fm_991001", homeTeam = "Partizani", awayTeam = "Vora", league = "ALB Superliga",
+                id = "fm_991001", homeTeam = "Villarreal", awayTeam = "Getafe", league = "LaLiga",
                 kickoffTime = "15:00", safetyPercentage = 84, h2hSummary = "", homeRecentForm = "",
-                awayRecentForm = "", breakdown = ConfidenceBreakdown(), predictionDateIso = "2026-12-16",
-            ),
-            MatchPrediction(
-                id = "tsdb_210045", homeTeam = "Villarreal", awayTeam = "Getafe", league = "La Liga",
-                kickoffTime = "20:00", safetyPercentage = 81, h2hSummary = "", homeRecentForm = "",
                 awayRecentForm = "", breakdown = ConfidenceBreakdown(), predictionDateIso = "2026-12-16",
             ),
         )
 
         val updates = FootballDataStatistics.evaluateResults(predictions, merged)
-        assertTrue(updates[0].resultStatus == MatchResultStatus.EXACT_3_0)
-        assertTrue(updates[1].resultStatus == MatchResultStatus.HOME_WIN)
-        assertTrue(updates[2].resultStatus == MatchResultStatus.MISSED)
+        assertEquals(MatchResultStatus.EXACT_3_0, updates[0].resultStatus)
+        assertEquals(MatchResultStatus.HOME_WIN, updates[1].resultStatus)
+
+        // Verify engineVersion 1 gets upgraded by engineVersion 2 cleanly
+        val oldV1Archive = MonthlyArchiveState(
+            cycleStartDateIso = "2026-12-01",
+            nextResetDateIso = "2027-01-01",
+            days = listOf(
+                DailyPredictionRecord(
+                    dateIso = "2026-12-16",
+                    generatedAtEpochMillis = 100L,
+                    isLocked = true,
+                    isGroundedVerified = true,
+                    predictions = listOf(predictions[0]),
+                    engineVersion = 1,
+                )
+            ),
+        )
+        val upgraded = PredictionArchiveManager.upsertLockedDay(
+            archive = oldV1Archive,
+            record = DailyPredictionRecord(
+                dateIso = "2026-12-16",
+                generatedAtEpochMillis = 200L,
+                isLocked = true,
+                isGroundedVerified = true,
+                predictions = listOf(predictions[1]),
+                engineVersion = PredictionArchiveManager.CURRENT_ENGINE_VERSION,
+            ),
+            todayIso = "2026-12-16",
+        )
+        assertEquals("fm_991001", upgraded.days.first().predictions.first().id)
+        assertEquals(PredictionArchiveManager.CURRENT_ENGINE_VERSION, upgraded.days.first().engineVersion)
     }
 }

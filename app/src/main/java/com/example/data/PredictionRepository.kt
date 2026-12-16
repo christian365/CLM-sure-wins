@@ -12,12 +12,14 @@ class PredictionRepository(
     suspend fun getLockedRecordForDate(
         dateIso: String,
         requireGrounded: Boolean = false,
+        minEngineVersion: Int = 1,
     ): DailyPredictionRecord? {
         val snapshot = preferencesRepository.getArchiveSnapshot(dateIso)
         return snapshot.days.firstOrNull {
             it.dateIso == dateIso &&
                 it.predictions.isNotEmpty() &&
-                (!requireGrounded || it.isGroundedVerified)
+                (!requireGrounded || it.isGroundedVerified) &&
+                it.engineVersion >= minEngineVersion
         }
     }
 
@@ -29,7 +31,11 @@ class PredictionRepository(
     suspend fun getOrGenerateLockedPredictionsForDate(
         targetDateIso: String = PredictionArchiveManager.todayIso(),
     ): DailyPredictionRecord {
-        val existingLocked = getLockedRecordForDate(targetDateIso, requireGrounded = true)
+        val existingLocked = getLockedRecordForDate(
+            dateIso = targetDateIso,
+            requireGrounded = true,
+            minEngineVersion = PredictionArchiveManager.CURRENT_ENGINE_VERSION,
+        )
         if (existingLocked != null && existingLocked.isLocked) {
             return existingLocked
         }
@@ -51,6 +57,7 @@ class PredictionRepository(
             isGroundedVerified = true,
             groundingSources = verifiedResult.groundingSources,
             predictions = verifiedResult.predictions,
+            engineVersion = PredictionArchiveManager.CURRENT_ENGINE_VERSION,
         )
         val updatedArchive = preferencesRepository.saveLockedDailyRecord(newRecord, targetDateIso)
         return updatedArchive.days.firstOrNull { it.dateIso == targetDateIso } ?: newRecord

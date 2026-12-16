@@ -64,6 +64,7 @@ data class DailyPredictionRecord(
     val groundingSources: List<GroundingSource> = emptyList(),
     val resultsLastCheckedEpochMillis: Long = 0L,
     val predictions: List<MatchPrediction> = emptyList(),
+    val engineVersion: Int = 1,
 )
 
 data class MonthlyArchiveState(

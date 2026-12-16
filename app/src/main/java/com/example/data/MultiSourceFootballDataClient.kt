@@ -11,11 +11,23 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val MULTI_SOURCE_TAG = "MultiSourceFootball"
 private const val PER_PROVIDER_TIMEOUT_MS = 18_000L
 
+private val DOMESTIC_FALLBACK_LEAGUES = listOf(
+    "eng.1",
+    "esp.1",
+    "ita.1",
+    "ger.1",
+    "fra.1",
+    "ned.1",
+    "por.1",
+    "ksa.1",
+    "eng.2",
+    "esp.2",
+)
+
 class MultiSourceFootballDataClient(
     private val footballDataClient: FootballDataApiClient = FootballDataApiClient(),
     private val espnClient: EspnSoccerClient = EspnSoccerClient(),
     private val fotMobClient: FotMobClient = FotMobClient(),
-    private val theSportsDbClient: TheSportsDBClient = TheSportsDBClient(),
 ) : FootballDataSource {
 
     override suspend fun fetchMatchesForDate(
@@ -24,7 +36,7 @@ class MultiSourceFootballDataClient(
     ): List<RealFootballFixture> = withContext(Dispatchers.IO) {
         var fdError: Throwable? = null
 
-        val (fdFixtures, espnFixtures, fotMobFixtures, tsdbFixtures) = coroutineScope {
+        val (fdFixtures, espnFixtures, fotMobFixtures) = coroutineScope {
             val fdDeferred = async {
                 if (!footballDataClient.isApiKeyConfigured()) {
                     emptyList()
@@ -60,31 +72,20 @@ class MultiSourceFootballDataClient(
                 } ?: emptyList()
             }
 
-            val tsdbDeferred = async {
-                withTimeoutOrNull(PER_PROVIDER_TIMEOUT_MS) {
-                    runCatching {
-                        theSportsDbClient.fetchMatchesForDate(dateIso, excludeNonPlayable)
-                    }.onFailure {
-                        Log.w(MULTI_SOURCE_TAG, "TheSportsDB skipped/failed: ${it.message}")
-                    }.getOrDefault(emptyList())
-                } ?: emptyList()
-            }
-
-            QuadResult(
+            Triple(
                 fdDeferred.await(),
                 espnDeferred.await(),
                 fotMobDeferred.await(),
-                tsdbDeferred.await(),
             )
         }
 
         val merged = mergeAndDeduplicateFixtures(
-            primaryLists = listOf(fdFixtures, espnFixtures, fotMobFixtures, tsdbFixtures),
+            primaryLists = listOf(fdFixtures, espnFixtures, fotMobFixtures),
         )
         Log.d(
             MULTI_SOURCE_TAG,
             "Fetched pool for $dateIso -> fd=${fdFixtures.size}, espn=${espnFixtures.size}, " +
-                "fotmob=${fotMobFixtures.size}, tsdb=${tsdbFixtures.size}, merged=${merged.size}",
+                "fotmob=${fotMobFixtures.size}, merged=${merged.size}",
         )
 
         if (merged.isEmpty() && fdError != null) {
@@ -111,9 +112,9 @@ class MultiSourceFootballDataClient(
             fdFixtures
         }
 
-        // 2. Enrich ESPN fixtures with league standings for up to 8 active leagues
+        // 2. Fetch ESPN league standings for active fixture leagues + domestic tables when cup ties exist
         val espnFixtures = nonFdFixtures.filter { it.idPrefix == "espn" }
-        val topEspnLeagues = espnFixtures
+        val activeLeagues = espnFixtures
             .asSequence()
             .filter { it.leagueSlug.isNotBlank() }
             .groupBy { it.leagueSlug }
@@ -123,9 +124,20 @@ class MultiSourceFootballDataClient(
             }
             .take(8)
             .map { it.key }
+            .toList()
+
+        val hasCupOrUnrankedFixtures = nonFdFixtures.any {
+            it.homeStanding == null || it.awayStanding == null
+        }
+        val extraDomesticLeagues = if (hasCupOrUnrankedFixtures) {
+            DOMESTIC_FALLBACK_LEAGUES.filter { it !in activeLeagues }.take(6)
+        } else {
+            emptyList()
+        }
+        val leaguesToFetch = (activeLeagues + extraDomesticLeagues).distinct()
 
         val espnStandingsMap = coroutineScope {
-            topEspnLeagues.map { slug ->
+            leaguesToFetch.map { slug ->
                 async {
                     val table = withTimeoutOrNull(8_000L) {
                         espnClient.fetchStandings(slug)
@@ -135,19 +147,41 @@ class MultiSourceFootballDataClient(
             }.awaitAll().toMap()
         }
 
-        val espnWithStandings = espnFixtures.map { fixture ->
-            val table = espnStandingsMap[fixture.leagueSlug].orEmpty()
-            val tableHome = table[fixture.homeTeamId]
-            val tableAway = table[fixture.awayTeamId]
+        val domesticByTeamId = mutableMapOf<Int, RealTeamStanding>()
+        val domesticByNormName = mutableMapOf<String, RealTeamStanding>()
+        espnStandingsMap.values.forEach { table ->
+            table.values.forEach { st ->
+                domesticByTeamId.putIfAbsent(st.teamId, st)
+                val norm = FootballDataStatistics.normalizeTeamName(st.teamName)
+                if (norm.isNotBlank()) {
+                    domesticByNormName.putIfAbsent(norm, st)
+                }
+            }
+        }
+
+        val nonFdWithStandings = nonFdFixtures.map { fixture ->
+            val leagueTable = espnStandingsMap[fixture.leagueSlug].orEmpty()
+            val resolvedHome = leagueTable[fixture.homeTeamId]
+                ?: domesticByTeamId[fixture.homeTeamId]
+                ?: findStandingByTeamName(fixture.homeShortName, fixture.homeTeamName, domesticByNormName)
+            val resolvedAway = leagueTable[fixture.awayTeamId]
+                ?: domesticByTeamId[fixture.awayTeamId]
+                ?: findStandingByTeamName(fixture.awayShortName, fixture.awayTeamName, domesticByNormName)
+
             fixture.copy(
-                homeStanding = mergeStandings(primary = tableHome, secondary = fixture.homeStanding),
-                awayStanding = mergeStandings(primary = tableAway, secondary = fixture.awayStanding),
+                homeStanding = mergeStandings(primary = resolvedHome, secondary = fixture.homeStanding),
+                awayStanding = mergeStandings(primary = resolvedAway, secondary = fixture.awayStanding),
             )
         }
 
-        // 3. Enrich top 8 ESPN candidates with match summary (H2H + recent W/D/L form)
+        val espnWithStandings = nonFdWithStandings.filter { it.idPrefix == "espn" }
+
+        // 3. Enrich top 8 verified ESPN candidates with match summary (H2H + recent W/D/L form)
         val topEspnIdsForSummary = espnWithStandings
-            .sortedByDescending { FootballDataStatistics.computeThreeZeroStrengthScore(it) }
+            .sortedWith(
+                compareByDescending<RealFootballFixture> { FootballDataStatistics.hasVerifiedStatisticalBacking(it) }
+                    .thenByDescending { FootballDataStatistics.computeThreeZeroStrengthScore(it) }
+            )
             .take(8)
             .map { it.predictionId }
             .toSet()
@@ -183,8 +217,18 @@ class MultiSourceFootballDataClient(
             }
         }
 
-        val otherFixtures = nonFdFixtures.filter { it.idPrefix != "espn" }
+        val otherFixtures = nonFdWithStandings.filter { it.idPrefix != "espn" }
         enrichedFd + enrichedEspn + otherFixtures
+    }
+
+    private fun findStandingByTeamName(
+        shortName: String,
+        fullName: String,
+        byNormName: Map<String, RealTeamStanding>,
+    ): RealTeamStanding? {
+        val normShort = FootballDataStatistics.normalizeTeamName(shortName)
+        val normFull = FootballDataStatistics.normalizeTeamName(fullName)
+        return byNormName[normShort] ?: byNormName[normFull]
     }
 
     private fun mergeStandings(
@@ -267,11 +311,4 @@ class MultiSourceFootballDataClient(
             )
         }
     }
-
-    private data class QuadResult(
-        val first: List<RealFootballFixture>,
-        val second: List<RealFootballFixture>,
-        val third: List<RealFootballFixture>,
-        val fourth: List<RealFootballFixture>,
-    )
 }

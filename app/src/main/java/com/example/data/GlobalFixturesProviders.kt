@@ -161,8 +161,11 @@ object EspnSoccerParser {
                 if (eventId.isBlank()) continue
                 val comp = event.optJSONArray("competitions")?.optJSONObject(0) ?: continue
 
+                // Skip provisional/unconfirmed cup placeholders (e.g. timeValid=false before federation sets date)
+                if (comp.has("timeValid") && !comp.optBoolean("timeValid", true)) continue
+
                 val utcDate = event.optString("date").ifBlank { comp.optString("date") }.trim()
-                val (localDate, kickoffDisplay) = FootballDataParser.formatUtcToLocal(utcDate, timeZone)
+                val (localDate, kickoffDisplay) = FootballDataParser.formatUtcToLocalStrict(utcDate, timeZone) ?: continue
 
                 val eventLeagueObj = event.optJSONArray("leagues")?.optJSONObject(0)
                     ?: comp.optJSONObject("league")
@@ -197,6 +200,11 @@ object EspnSoccerParser {
                 val homeName = homeTeamObj.optString("displayName").ifBlank { homeTeamObj.optString("name") }.trim()
                 val awayName = awayTeamObj.optString("displayName").ifBlank { awayTeamObj.optString("name") }.trim()
                 if (homeName.isBlank() || awayName.isBlank()) continue
+
+                if (!FootballDataStatistics.isMainstreamSeniorMenCompetition(leagueName, leagueSlug, homeName, awayName)) {
+                    continue
+                }
+
                 val homeShort = homeTeamObj.optString("shortDisplayName").ifBlank { homeName }.trim()
                 val awayShort = awayTeamObj.optString("shortDisplayName").ifBlank { awayName }.trim()
 
@@ -207,7 +215,13 @@ object EspnSoccerParser {
                     ?: event.optJSONObject("status")?.optJSONObject("type")
                 val statusName = statusObj?.optString("name").orEmpty().uppercase(Locale.US)
                 val statusState = statusObj?.optString("state").orEmpty().lowercase(Locale.US)
+                val statusDetail = statusObj?.optString("detail").orEmpty().uppercase(Locale.US)
+                val shortDetail = statusObj?.optString("shortDetail").orEmpty().uppercase(Locale.US)
                 val completed = statusObj?.optBoolean("completed", false) == true
+
+                if ("TBD" in statusName || "TBD" in statusDetail || "TBD" in shortDetail) {
+                    continue
+                }
 
                 val normalizedStatus = when {
                     "POSTP" in statusName -> "POSTPONED"
@@ -601,18 +615,25 @@ object FotMobParser {
                     val homeName = homeObj.optString("name").trim()
                     val awayName = awayObj.optString("name").trim()
                     if (homeName.isBlank() || awayName.isBlank()) continue
+                    if (!FootballDataStatistics.isMainstreamSeniorMenCompetition(displayLeague, ccode, homeName, awayName)) {
+                        continue
+                    }
                     val homeShort = homeObj.optString("shortName").ifBlank { homeName }.trim()
                     val awayShort = awayObj.optString("shortName").ifBlank { awayName }.trim()
 
                     val statusObj = matchObj.optJSONObject("status")
+                    val reasonShort = statusObj?.optJSONObject("reason")?.optString("short").orEmpty().uppercase(Locale.US)
+                    if (reasonShort == "TBD") continue
+
                     val utcTime = statusObj?.optString("utcTime").orEmpty().trim()
-                    val (localDate, kickoffDisplay) = FootballDataParser.formatUtcToLocal(utcTime, timeZone)
+                    val (localDate, kickoffDisplay) = FootballDataParser.formatUtcToLocalStrict(utcTime, timeZone) ?: continue
 
                     val cancelled = statusObj?.optBoolean("cancelled", false) == true
                     val finished = statusObj?.optBoolean("finished", false) == true
                     val started = statusObj?.optBoolean("started", false) == true
                     val normalizedStatus = when {
-                        cancelled -> "CANCELLED"
+                        cancelled || reasonShort in setOf("CANC", "ABAN") -> "CANCELLED"
+                        reasonShort in setOf("PPD", "PST", "SUSP") -> "POSTPONED"
                         finished -> "FINISHED"
                         started -> "IN_PLAY"
                         else -> "SCHEDULED"
